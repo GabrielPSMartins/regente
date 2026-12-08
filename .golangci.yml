@@ -1,0 +1,62 @@
+# Configuração do golangci-lint v2.
+# Base: conjunto "standard" (errcheck, govet, ineffassign, staticcheck, unused)
+# mais linters focados em segurança e em bugs comuns.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: standard
+  enable:
+    - gosec          # segurança: subprocessos, permissões de arquivo, crypto fraca
+    - revive         # estilo e boas práticas (sucessor do golint)
+    - gocritic       # bugs sutis e simplificações
+    - errorlint      # uso correto de errors.Is/As e %w
+    - bodyclose      # resp.Body sempre fechado
+    - noctx          # requisições HTTP sempre com context
+    - contextcheck   # context propagado corretamente
+    - sloglint       # uso consistente do log/slog
+    - nolintlint     # todo //nolint precisa de justificativa
+    - misspell
+    - unconvert
+    - copyloopvar
+    - forbidigo      # proíbe construções perigosas (ver abaixo)
+  settings:
+    errcheck:
+      check-type-assertions: true
+    gosec:
+      excludes: []   # nada desligado globalmente; exceções vão em //nolint com justificativa
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: context-as-argument
+        - name: unused-parameter
+        - name: unexported-return
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    forbidigo:
+      forbid:
+        # Regra 2: processos sempre com argumentos em lista, nunca via shell.
+        - pattern: 'exec\.Command(Context)?\("(ba|z)?sh"'
+          msg: "não invoque shell; passe argumentos como lista"
+        - pattern: '^print(ln)?$'
+          msg: "use log/slog"
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/GabrielPSMartins/regente
