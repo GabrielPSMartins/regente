@@ -97,6 +97,10 @@ Legenda: **S** spoofing · **T** tampering · **R** repudiation · **I** informa
 | E | agente executa ação destrutiva (`rm -rf`, `git push --force`) | deny-by-default; `--allowedTools` mínimo; `--permission-prompt-tool` → política → aprovação humana | 4 |
 | E | **`-p` executa hooks e `.mcp.json` do diretório mesmo sem confiança** (doc oficial) | workspace criado/controlado pelo Regente; `--strict-mcp-config`; `--setting-sources` restrito; detectar `.claude/` e `.mcp.json` inesperados no workspace antes de rodar | 3 |
 | E | agente sai do workspace | política de caminho (glob) no `permission_prompt`; `--add-dir` nunca automático; container rootless (Fase 10) | 4, 10 |
+| I/E | **conectores do claude.ai da conta (e-mail, arquivos...) entram na sessão do agente** (achado do spike) | `--strict-mcp-config` obrigatório; abortar o run se qualquer `system/init` listar servidor ou ferramenta fora do esperado | 3 |
+| E | **`--allowedTools` pula o aprovador** (achado do spike) | `--allowedTools` sempre vazio; toda decisão via `permission_prompt` → `policy` | 3–4 |
+| I/T | **CLAUDE.md e memória automática de fora do workspace entram no contexto** (achado do spike); memória gravada por um agente influencia outro | `--restricted`; `autoMemoryEnabled:false`; workspace fora de repositórios alheios | 3 |
+| E | aprovador do Regente indisponível | `--permission-prompts none` como fallback fail-closed | 4 |
 | D | processo travado ou filhos órfãos | timeout; `Setpgid` + kill no **grupo de processos**; limite de concorrência | 0 (spike), 3 |
 | T | saída `stream-json` malformada ou hostil derruba o parser | parser tolerante, limite de tamanho de linha, fuzz | 3, 10 |
 | D | estouro de limite da assinatura | orçamento por agente/plano; `--max-budget-usd` (a avaliar com assinatura); detecção de erro de limite → pausa | 3 |
@@ -150,6 +154,6 @@ Legenda: **S** spoofing · **T** tampering · **R** repudiation · **I** informa
 
 ## 7. Perguntas abertas
 
-1. Formato exato de entrada e saída do `--permission-prompt-tool`: confirmado no spike? (ver `docs/spikes/claudecli.md`)
-2. `--max-budget-usd` tem efeito com login de assinatura?
+1. ~~Formato do `--permission-prompt-tool`~~: confirmado no spike (`docs/spikes/claudecli.md` §8).
+2. ~~`--max-budget-usd` com assinatura~~: funciona, mas só depois do turno; serve só como segunda barreira.
 3. Como garantir que `--tools`/`--allowedTools` cobrem **todas** as ferramentas embutidas, incluindo as que surgirem em versões futuras? Proposta: preferir a lista explícita `--tools` a `--disallowedTools`.
