@@ -19,7 +19,7 @@ linters:
     - contextcheck   # context propagado corretamente
     - sloglint       # uso consistente do log/slog
     - nolintlint     # todo //nolint precisa de justificativa
-    - misspell
+    # misspell desligado: o projeto é escrito em pt-BR e o dicionário é en-US
     - unconvert
     - copyloopvar
     - forbidigo      # proíbe construções perigosas (ver abaixo)
