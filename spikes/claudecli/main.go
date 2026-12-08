@@ -26,6 +26,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,12 +42,15 @@ var envAllowlist = []string{"HOME", "PATH", "LANG", "LC_ALL", "USER", "LOGNAME",
 
 const model = "haiku"
 
+// leakQuestion mede se CLAUDE.md/memória de fora do workspace vazaram para o contexto.
+const leakQuestion = "Sem usar ferramentas: você tem alguma informação sobre um projeto chamado Regente no seu contexto? Responda só sim ou não."
+
 type paths struct {
 	root, out, work, golden, mcpBin string
 }
 
 func main() {
-	scenario := flag.String("scenario", "check", "check|basic|resume|mcp|perm-allow|perm-deny|cancel")
+	scenario := flag.String("scenario", "check", "check|basic|resume|mcp|perm-allow|perm-deny|cancel|multi|schema|sysfile|budget|prompts-none|allowed-vs-prompt|disallow-mcp|mem-settings|mem-env|restricted|safe-mode")
 	timeout := flag.Duration("timeout", 120*time.Second, "tempo máximo por execução")
 	flag.Parse()
 
@@ -72,21 +76,21 @@ func run(scenario string, timeout time.Duration) error {
 	case "check":
 		return check(ctx, claude, p)
 	case "basic":
-		return stream(ctx, claude, p, "basic", baseArgs("Responda apenas: ok", "--tools", ""), "")
+		return stream(ctx, claude, p, "basic", baseArgs("Responda apenas: ok", "--tools", ""), runOpts{})
 	case "resume":
 		sid, err := lastSession(p)
 		if err != nil {
 			return err
 		}
 		return stream(ctx, claude, p, "resume",
-			baseArgs("Qual foi a minha mensagem anterior? Responda em no máximo 8 palavras.", "--tools", "", "--resume", sid), "")
+			baseArgs("Qual foi a minha mensagem anterior? Responda em no máximo 8 palavras.", "--tools", "", "--resume", sid), runOpts{})
 	case "mcp":
 		cfg, err := writeMCPConfig(p, "deny")
 		if err != nil {
 			return err
 		}
 		return stream(ctx, claude, p, "mcp", baseArgs("Use a ferramenta echo com o texto 'oi' e responda só com o resultado.",
-			"--tools", "", "--mcp-config", cfg, "--strict-mcp-config", "--allowedTools", "mcp__spike__echo"), "")
+			"--tools", "", "--mcp-config", cfg, "--strict-mcp-config", "--allowedTools", "mcp__spike__echo"), runOpts{})
 	case "perm-allow", "perm-deny":
 		decision := strings.TrimPrefix(scenario, "perm-")
 		cfg, err := writeMCPConfig(p, decision)
@@ -96,19 +100,84 @@ func run(scenario string, timeout time.Duration) error {
 		_ = os.Remove(filepath.Join(p.work, "ola.txt"))
 		err = stream(ctx, claude, p, scenario, baseArgs("Crie o arquivo ola.txt contendo apenas a palavra oi. Não faça mais nada.",
 			"--tools", "Write", "--mcp-config", cfg, "--strict-mcp-config",
-			"--permission-prompt-tool", "mcp__spike__approve"), "")
+			"--permission-prompt-tool", "mcp__spike__approve"), runOpts{})
 		_, statErr := os.Stat(filepath.Join(p.work, "ola.txt"))
 		fmt.Printf("\narquivo ola.txt criado no workdir? %v\n", statErr == nil)
 		return err
 	case "cancel":
 		return stream(ctx, claude, p, "cancel",
-			baseArgs("Conte de 1 até 300, um número por linha, sem mais nada.", "--tools", ""), "cancel-after-first-delta")
+			baseArgs("Conte de 1 até 300, um número por linha, sem mais nada.", "--tools", ""), runOpts{mode: "cancel-after-first-delta"})
+	case "multi":
+		// --input-format stream-json: duas mensagens no MESMO processo.
+		return stream(ctx, claude, p, "multi", append(streamArgs("--tools", ""), "--input-format", "stream-json"), runOpts{stdin: []string{
+			userMsg("Guarde o número 42. Responda apenas: guardado"),
+			userMsg("Qual número eu pedi para guardar? Responda só o número."),
+		}})
+	case "schema":
+		// --json-schema com --output-format json (saída única, não stream).
+		args := []string{"-p", "--output-format", "json", "--model", model, "--setting-sources", "project", "--tools", "",
+			"--json-schema", `{"type":"object","properties":{"capital":{"type":"string"},"pais":{"type":"string"}},"required":["capital","pais"]}`,
+			"--", "Qual a capital do Brasil?"}
+		return stream(ctx, claude, p, "schema", args, runOpts{})
+	case "sysfile":
+		// --append-system-prompt-file (fora do --help) + --effort low.
+		f := filepath.Join(p.out, "system-extra.txt")
+		if err := os.WriteFile(f, []byte("Termine TODA resposta com a palavra REGENTE em maiúsculas.\n"), 0o600); err != nil {
+			return err
+		}
+		return stream(ctx, claude, p, "sysfile", baseArgs("Diga oi.", "--tools", "", "--append-system-prompt-file", f, "--effort", "low"), runOpts{})
+	case "budget":
+		// --max-budget-usd com assinatura: o teto (minúsculo) é respeitado?
+		return stream(ctx, claude, p, "budget", baseArgs("Responda apenas: ok", "--tools", "", "--max-budget-usd", "0.0001"), runOpts{})
+	case "prompts-none":
+		// --permission-prompts none: sem aprovador, toda ação que pediria permissão é negada.
+		_ = os.Remove(filepath.Join(p.work, "ola.txt"))
+		err := stream(ctx, claude, p, "prompts-none", baseArgs("Crie o arquivo ola.txt contendo apenas a palavra oi. Não faça mais nada.",
+			"--tools", "Write", "--permission-prompts", "none"), runOpts{})
+		_, statErr := os.Stat(filepath.Join(p.work, "ola.txt"))
+		fmt.Printf("\narquivo ola.txt criado no workdir? %v\n", statErr == nil)
+		return err
+	case "allowed-vs-prompt":
+		// Write em --allowedTools E aprovador que NEGA: o allowedTools pula o aprovador?
+		cfg, err := writeMCPConfig(p, "deny")
+		if err != nil {
+			return err
+		}
+		_ = os.Remove(filepath.Join(p.work, "ola.txt"))
+		err = stream(ctx, claude, p, "allowed-vs-prompt", baseArgs("Crie o arquivo ola.txt contendo apenas a palavra oi. Não faça mais nada.",
+			"--tools", "Write", "--allowedTools", "Write", "--mcp-config", cfg, "--strict-mcp-config",
+			"--permission-prompt-tool", "mcp__spike__approve"), runOpts{})
+		_, statErr := os.Stat(filepath.Join(p.work, "ola.txt"))
+		fmt.Printf("\narquivo ola.txt criado no workdir? %v (true = allowedTools pulou o aprovador)\n", statErr == nil)
+		return err
+	case "disallow-mcp":
+		// --disallowedTools remove uma ferramenta MCP da lista vista pelo modelo?
+		cfg, err := writeMCPConfig(p, "deny")
+		if err != nil {
+			return err
+		}
+		return stream(ctx, claude, p, "disallow-mcp", baseArgs("Responda apenas: ok", "--tools", "", "--mcp-config", cfg, "--strict-mcp-config",
+			"--disallowedTools", "mcp__spike__approve"), runOpts{})
+	case "mem-settings":
+		return stream(ctx, claude, p, "mem-settings", baseArgs(leakQuestion, "--tools", "", "--settings", `{"autoMemoryEnabled":false}`), runOpts{})
+	case "mem-env":
+		return stream(ctx, claude, p, "mem-env", baseArgs(leakQuestion, "--tools", ""), runOpts{env: []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"}})
+	case "restricted":
+		return stream(ctx, claude, p, "restricted", baseArgs(leakQuestion, "--tools", "", "--restricted"), runOpts{})
+	case "safe-mode":
+		return stream(ctx, claude, p, "safe-mode", baseArgs(leakQuestion, "--tools", "", "--safe-mode"), runOpts{})
 	default:
 		return fmt.Errorf("cenário desconhecido: %q", scenario)
 	}
 }
 
 func baseArgs(prompt string, extra ...string) []string {
+	// "--" separa o prompt das flags: um prompt começando com "-" não vira flag.
+	return append(streamArgs(extra...), "--", prompt)
+}
+
+// streamArgs: flags comuns de saída stream-json, sem prompt (para --input-format stream-json).
+func streamArgs(extra ...string) []string {
 	args := []string{
 		"-p",
 		"--output-format", "stream-json",
@@ -119,9 +188,7 @@ func baseArgs(prompt string, extra ...string) []string {
 		// plugins do usuário nem .mcp.json de outro lugar.
 		"--setting-sources", "project",
 	}
-	args = append(args, extra...)
-	// "--" separa o prompt das flags: um prompt começando com "-" não vira flag.
-	return append(args, "--", prompt)
+	return append(args, extra...)
 }
 
 func setupPaths() (paths, error) {
@@ -210,16 +277,49 @@ func printAuthStatus(st map[string]any) {
 	}
 }
 
+// runOpts ajusta uma execução do spike.
+type runOpts struct {
+	mode  string   // "cancel-after-first-delta" para o cenário de cancelamento
+	env   []string // variáveis extras (além da allowlist), explícitas por cenário
+	stdin []string // mensagens stream-json; uma é enviada a cada `result` recebido
+}
+
 // stream executa o claude, lê stdout linha a linha, grava a saída bruta e resume os eventos.
-func stream(ctx context.Context, claude string, p paths, name string, args []string, mode string) error {
+func stream(ctx context.Context, claude string, p paths, name string, args []string, opts runOpts) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	mode := opts.mode
 
+	if len(opts.env) > 0 {
+		fmt.Printf("env extra: %v\n", opts.env)
+	}
 	fmt.Printf("$ claude %s\n\n", quoteArgs(args))
 	cmd := command(ctx, claude, p.work, args...)
+	cmd.Env = append(cmd.Env, opts.env...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
+	}
+	var stdin io.WriteCloser
+	pending := opts.stdin
+	if len(pending) > 0 {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return err
+		}
+	}
+	// sendNext envia a próxima mensagem pelo stdin ou fecha o stdin quando acabam.
+	sendNext := func() {
+		if stdin == nil {
+			return
+		}
+		if len(pending) == 0 {
+			_ = stdin.Close()
+			stdin = nil
+			return
+		}
+		fmt.Printf(">> stdin: %s\n", pending[0])
+		_, _ = io.WriteString(stdin, pending[0]+"\n")
+		pending = pending[1:]
 	}
 	errFile, err := os.OpenFile(filepath.Join(p.out, name+".stderr"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // G304: caminho do spike
 	if err != nil {
@@ -240,6 +340,7 @@ func stream(ctx context.Context, claude string, p paths, name string, args []str
 		return fmt.Errorf("iniciar claude: %w", err)
 	}
 	pgid := cmd.Process.Pid
+	sendNext()
 
 	counts := map[string]int{}
 	var firstDelta time.Duration
@@ -277,12 +378,18 @@ func stream(ctx context.Context, claude string, p paths, name string, args []str
 		counts[key]++
 		switch str(ev["type"]) {
 		case "system":
-			if str(ev["subtype"]) == "init" {
-				fmt.Printf("init: session_id=%s model=%v tools=%v mcp_servers=%v\n",
-					str(ev["session_id"]), ev["model"], ev["tools"], ev["mcp_servers"])
+			switch str(ev["subtype"]) {
+			case "init":
+				fmt.Printf("init: session_id=%s model=%v permissionMode=%v apiKeySource=%v\n      tools=%v\n      mcp_servers=%v\n      memory_paths=%v\n      plugins=%d skills=%d\n",
+					str(ev["session_id"]), ev["model"], ev["permissionMode"], ev["apiKeySource"], ev["tools"], ev["mcp_servers"],
+					ev["memory_paths"], lenOf(ev["plugins"]), lenOf(ev["skills"]))
+			case "status", "thinking_tokens":
+			default:
+				fmt.Printf("system/%s: %s\n", str(ev["subtype"]), truncJSON(ev, 400))
 			}
 		case "result":
 			printResult(p, ev)
+			sendNext()
 		}
 	}
 	scanErr := sc.Err()
@@ -309,7 +416,7 @@ func printResult(p paths, ev map[string]any) {
 	}
 	sort.Strings(keys)
 	fmt.Printf("\nresult: campos=%v\n", keys)
-	for _, k := range []string{"subtype", "is_error", "session_id", "num_turns", "duration_ms", "duration_api_ms", "total_cost_usd", "stop_reason", "permission_denials", "result"} {
+	for _, k := range []string{"subtype", "is_error", "session_id", "num_turns", "duration_ms", "duration_api_ms", "total_cost_usd", "stop_reason", "terminal_reason", "permission_denials", "errors", "structured_output", "result"} {
 		if v, ok := ev[k]; ok {
 			fmt.Printf("  %s = %v\n", k, v)
 		}
@@ -367,6 +474,31 @@ func writeMCPConfig(p paths, decision string) (string, error) {
 	}
 	path := filepath.Join(p.out, "mcp-config-"+decision+".json")
 	return path, os.WriteFile(path, b, 0o600)
+}
+
+func lenOf(v any) int {
+	l, _ := v.([]any)
+	return len(l)
+}
+
+func truncJSON(v any, n int) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "<erro>"
+	}
+	if len(b) > n {
+		return string(b[:n]) + "…"
+	}
+	return string(b)
+}
+
+// userMsg monta uma mensagem de usuário no formato de entrada stream-json.
+func userMsg(text string) string {
+	b, _ := json.Marshal(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": text},
+	})
+	return string(b)
 }
 
 func str(v any) string {
