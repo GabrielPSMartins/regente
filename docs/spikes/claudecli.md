@@ -2,13 +2,13 @@
 
 - **Data:** 2026-12-08 · **Fase:** 0 · **Código:** `spikes/claudecli/` (descartável)
 - **CLI testado:** Claude Code **2.1.340**, autenticado com assinatura (`authMethod=claude.ai`, plano Pro)
-- **Modelo usado:** `haiku` (`claude-haiku-5-5`) · **Execuções:** 6, cerca de 9 requisições ao modelo
+- **Modelo usado:** `haiku` (`claude-haiku-5-5`) · **Execuções:** rodada 1 = 6 (cerca de 9 requisições); rodada 2 = 11 (cerca de 13 requisições)
 - **Golden files:** `testdata/stream-json/v2.1.340/*.jsonl` (sanitizados, ver §7)
 - **Fontes:** `claude --help` (2.1.340), https://code.claude.com/docs/en/cli-reference e https://code.claude.com/docs/en/headless, consultadas em 08/12/2026
 
 ## 1. Resumo
 
-O caminho **Go → `claude -p` (assinatura) → `stream-json` → eventos** funciona. `--resume`, `--mcp-config`, `--allowedTools`, `--permission-prompt-tool` (allow e deny) e o cancelamento por grupo de processos funcionaram na primeira tentativa.
+O caminho **Go → `claude -p` (assinatura) → `stream-json` → eventos** funciona. **A rodada 2 (§10) encontrou três achados críticos de segurança: conectores do claude.ai entrando no agente, `--allowedTools` pulando o aprovador e CLAUDE.md externo vazando.** `--resume`, `--mcp-config`, `--allowedTools`, `--permission-prompt-tool` (allow e deny) e o cancelamento por grupo de processos funcionaram na primeira tentativa.
 
 Há **cinco achados que mudam o plano** (§6): `--bare` não serve com assinatura; `--allowedTools` não esconde ferramentas MCP; a memória automática continua ativa; plugins `@builtin` sempre carregam; e o `-p` confia no diretório sem perguntar.
 
@@ -36,15 +36,18 @@ Há **cinco achados que mudam o plano** (§6): `--bare` não serve com assinatur
 | `--permission-prompt-tool` | ✅ testada (allow e deny) | **não aparece no `--help`**, mas está na documentação e funciona |
 | `--setting-sources project` | ✅ usada | **não** desliga plugins `@builtin` nem a memória automática |
 | `--bare` | ❌ **inviável com assinatura** | pela documentação e pelo `--help`: "OAuth and keychain are never read"; exige `ANTHROPIC_API_KEY`. Não testado de propósito |
-| `--input-format stream-json` | ⏳ existe no `--help`, não testada | multi-turno no mesmo processo: Fase 3 |
-| `--json-schema` | ⏳ existe no `--help`, não testada | saída em `structured_output` (documentação): Fase 6.5/8 |
+| `--input-format stream-json` | ✅ testada (rodada 2) | 2 mensagens no mesmo processo, mesmo `session_id`; um `system/init` e um `result` **por turno**. Entrada: `{"type":"user","message":{"role":"user","content":"…"}}` |
+| `--json-schema` | ✅ testada (rodada 2) | com `--output-format json`: `structured_output` = objeto validado. Custa **1 turno extra** (implementado como ferramenta interna; `stop_reason: tool_use`) |
 | `--append-system-prompt` | ⏳ existe no `--help`, não testada | — |
-| `--append-system-prompt-file` | ⚠️ **documentada, mas fora do `--help`** | testar antes de usar |
-| `--disallowedTools` | ⏳ existe, não testada | candidata a esconder ferramentas MCP (§6.2) |
-| `--effort` | ⏳ existe, não testada | low/medium/high/xhigh/max. **Não estava no plano**: sugerir como campo do agente |
-| `--max-budget-usd` | ⏳ existe, não testada | não se sabe se tem efeito com assinatura |
-| `--permission-prompts host\|none` | ⏳ existe, não testada | `none` nega automaticamente sem esperar; útil como fallback seguro |
-| `--restricted`, `--safe-mode`, `--no-session-persistence` | ⏳ existem, não testadas | candidatas ao isolamento da Fase 3 (§8) |
+| `--append-system-prompt-file` | ✅ testada (rodada 2) | funciona mesmo fora do `--help` |
+| `--disallowedTools` | ✅ testada (rodada 2) | **remove a ferramenta MCP da lista vista pelo modelo** (`init.tools`) |
+| `--effort` | ✅ testada (`low`, rodada 2) | aceita com assinatura. **Não estava no plano**: vira campo do agente |
+| `--max-budget-usd` | ⚠️ testada (rodada 2) | funciona com assinatura (usa o custo de tabela), mas **só é verificado depois do turno**: o turno que estoura é executado e cobrado. `subtype: error_max_budget_usd`, `terminal_reason: budget_exhausted`, exit 1 |
+| `--permission-prompts none` | ✅ testada (rodada 2) | nega na hora, emite `system/permission_denied` e preenche `permission_denials` |
+| `--restricted` | ✅ testada (rodada 2) | **funciona com assinatura**; memória automática desligada; indício de que CLAUDE.md de diretórios acima não entra (ver §10) |
+| `--safe-mode` | ✅ testada (rodada 2) | funciona com assinatura; desliga memória e CLAUDE.md; também desliga customizações (inclusive MCP?), então avaliar antes de usar |
+| `--settings '{"autoMemoryEnabled":false}'` / `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` | ✅ testadas (rodada 2) | desligam a memória automática (`memory_paths=null`), mas **não** o CLAUDE.md |
+| `--no-session-persistence` | ⏳ não testada | — |
 
 ## 4. Formato dos eventos (`stream-json`, 2.1.340)
 
@@ -119,9 +122,11 @@ Campos do `result` (2.1.340): `api_error_status`, `begun_message_ids`, `credenti
 - No `allow`, o `updatedInput` é aplicado. O Regente pode **reescrever o input** (por exemplo, normalizar um caminho), e isso deve ser auditado.
 - No `deny`, o `message` chega ao modelo como `tool_result` com `is_error: true`, e a ação aparece em `result.permission_denials`.
 - Confirmado **empiricamente**. A seção da documentação sobre "Permission prompt tool returned an invalid result" (em `errors`) não foi lida, e o formato exato de erro para respostas inválidas não foi testado.
-- O servidor só é chamado para ações **que precisariam de permissão**. Pela documentação, ferramentas em `--allowedTools` "execute without prompting", então não passariam por ele. A combinação das duas flags não foi testada no spike. Por isso, **no Regente, `--allowedTools` deve ficar vazio ou mínimo** e toda decisão deve passar pelo `permission_prompt` → `policy`.
+- O servidor só é chamado para ações **que precisariam de permissão**. Ferramentas em `--allowedTools` **não passam por ele**: confirmado na rodada 2 (§10.1, item 2). Por isso, **no Regente, `--allowedTools` deve ficar vazio ou mínimo** e toda decisão deve passar pelo `permission_prompt` → `policy`.
 
 ## 9. Recomendações para a Fase 3
+
+> A invocação do item 1 foi **revisada em §10.3** depois da rodada 2.
 
 1. **Invocação padrão** (a validar):
    `claude -p --output-format stream-json --verbose --include-partial-messages --model <m> [--effort <e>] --setting-sources project --strict-mcp-config --mcp-config <tmp 0600> --tools <lista explícita> --permission-prompt-tool mcp__regente__permission_prompt [--resume <sid>] -- <prompt>`
@@ -131,4 +136,42 @@ Campos do `result` (2.1.340): `api_error_status`, `begun_message_ids`, `credenti
 5. Gravar `claude_code_version` em cada run e manter golden files por versão. Testar o parser contra todos os diretórios `v*`.
 6. Adicionar `effort` ao modelo de agente.
 7. O `budget` deve usar `rate_limit_event.unifiedWindows` para pausar antes de estourar a janela de 5 h/7 dias.
-8. Ainda não testados: `--input-format stream-json` (multi-turno), `--json-schema`, `--append-system-prompt(-file)`, `--max-budget-usd` com assinatura e `--permission-prompts none`.
+8. Ainda não testados: `--append-system-prompt` (texto), `--no-session-persistence`, `--fork-session`, e a resposta do CLI a um JSON **inválido** do `permission_prompt`.
+
+## 10. Rodada 2 (08/12/2026): flags pendentes, memória e isolamento
+
+Cenários novos no spike: `multi`, `schema`, `sysfile`, `budget`, `prompts-none`, `allowed-vs-prompt`, `disallow-mcp`, `mem-settings`, `mem-env`, `restricted`, `safe-mode`. Golden files em `testdata/stream-json/v2.1.340/`, sanitizados com `spikes/claudecli/sanitize_golden.py`.
+
+### 10.1 Achados críticos de segurança
+
+1. 🚨 **Os conectores do claude.ai da conta entram no agente.** Sem `--strict-mcp-config` (cenário `multi`), o segundo `system/init` listou os conectores do claude.ai da conta (`source: "claudeai"`: e-mail, arquivos, agenda, design etc.) e **as ferramentas deles apareceram em `tools`** (`mcp__claude_ai_*`), mesmo com `--tools ""`. Eles carregam de forma assíncrona, então o primeiro `init` pode não mostrá-los.
+   → **`--strict-mcp-config` é obrigatório em toda execução do Regente.** O parser deve tratar **cada** `system/init` (não só o primeiro) e abortar o run se surgir um servidor MCP que não estava no `mcp-config` gerado.
+2. 🚨 **`--allowedTools` pula o `--permission-prompt-tool`.** Com `Write` em `--allowedTools` e um aprovador que nega, o arquivo foi criado e o aprovador **não foi chamado**.
+   → No Regente, **`--allowedTools` fica vazio**: toda ação passa pelo `permission_prompt` → `policy`. Decisões `allow` da política são respondidas pelo aprovador, que audita.
+3. 🚨 **O CLAUDE.md de diretórios acima do workspace vaza para o contexto.** Com `--setting-sources project`, o modelo disse conhecer "o Regente" (o `CLAUDE.md` da raiz deste repositório, acima do `workdir`). Com `--restricted` ou `--safe-mode`, respondeu que não. Isso é **indício** (uma resposta do Haiku), não prova: confirmar na Fase 3 com um marcador num CLAUDE.md de teste.
+   → Workspaces de agentes **fora** de qualquer repositório alheio, ou `--restricted`.
+4. **A memória automática é derivada da raiz do repositório git** (documentação). O `workdir` dentro deste repositório herdou a memória do projeto `regente`. `autoMemoryEnabled:false` (via `--settings`), `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, `--restricted` e `--safe-mode` desligam (`memory_paths` some do `init`).
+
+### 10.2 Outros achados
+
+- `--disallowedTools mcp__<srv>__<tool>` **esconde** a ferramenta do modelo. Combinado com o servidor do Regente filtrando `tools/list`, isso fecha o ADR-009.
+- `--permission-prompts none` é um bom **fallback fail-closed**: se o aprovador do Regente não estiver disponível, nada que precise de permissão roda.
+- Novo evento `system/commands_changed` (lista de comandos/skills) e `system/permission_denied` (`decision_reason`, `message`).
+- `--max-budget-usd` não substitui o orçamento do Regente (é verificado depois do turno), mas serve de **segunda barreira**.
+- Plugins `@builtin` (5) e skills (cerca de 18) continuam carregados em todos os modos testados. Registrar na auditoria.
+
+### 10.3 Invocação recomendada para a Fase 3 (revisada)
+
+```
+claude -p --output-format stream-json --verbose --include-partial-messages
+  --restricted                        # sem memória, sem CLAUDE.md externo (a confirmar), sem settings de usuário/projeto
+  --strict-mcp-config --mcp-config <tmp 0600 só com servidores liberados + regente>
+  --tools <lista explícita>           # nunca "default"
+  --disallowedTools <ferramentas MCP não liberadas>
+  --permission-prompt-tool mcp__regente__permission_prompt
+  --settings '{"autoMemoryEnabled":false}'   # defesa em profundidade
+  --model <m> [--effort <e>] [--max-budget-usd <teto>] [--resume <sid>]
+  -- <prompt>
+```
+
+Sem `--allowedTools`. Workspace fora de repositórios com CLAUDE.md alheio. Validar `--restricted` + `--mcp-config` + `--permission-prompt-tool` juntos num spike curto no início da Fase 3, porque essa combinação não foi testada.
