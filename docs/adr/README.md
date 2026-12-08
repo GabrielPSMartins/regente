@@ -11,6 +11,7 @@ Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é e
 | [003](ADR-003-motor-de-workflow-proprio.md) | Motor de workflow próprio em Go vs. LangGraph | Proposta |
 | [004](ADR-004-sqlite-sqlc-goose.md) | SQLite (WAL) + sqlc + goose | Proposta |
 | [009](ADR-009-maestro.md) | Maestro: papel, ferramentas e plano aprovado | Proposta |
+| [010](ADR-010-config-cli-eventbus.md) | Config env+flags, subcomandos com `flag`, assinante lento no bus | Aceita (Gabriel) |
 
 ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
 
