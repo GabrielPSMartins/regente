@@ -45,7 +45,12 @@ Cada um de nós tem uma assinatura Claude e quer que os agentes do Regente a use
 - **Agentes têm dono.** Uma execução roda **sempre** no Runner do dono, com o login dele. No MVP, Hub e Runner ficam no mesmo binário. O modo separado (`regente runner --hub ...`) entra na Fase 9.
 - Pedido de outra pessoa para um agente meu vira aprovação do dono, ou é proibido (ADR-005).
 - **Uso individual e comum:** semáforo de execuções simultâneas por pessoa, limite de turnos e de duração, orçamento por agente, sem loops autônomos infinitos.
-- **`--bare` não será usado** no caminho com assinatura. Para execuções reprodutíveis, usaremos `--strict-mcp-config`, `--setting-sources` e `--tools`/`--allowedTools` explícitos, além de `cwd` controlado (detalhes no relatório do spike).
+- **`--bare` não será usado** no caminho com assinatura (confirmado: não lê OAuth). O isolamento vem de (spike `claudecli` §10.3):
+  - `--restricted` (funciona com assinatura; sem memória automática nem settings de usuário/projeto);
+  - `--strict-mcp-config` **obrigatório** (sem ele, os conectores do claude.ai da conta entram na sessão);
+  - `--tools` explícito, **`--allowedTools` vazio** (ele pula o aprovador) e `--permission-prompt-tool` do Regente;
+  - `--settings '{"autoMemoryEnabled":false}'` como defesa em profundidade;
+  - workspace fora de repositórios com `CLAUDE.md` alheio.
 - **Plano B:** `runtime/anthropicapi`, com API key do Console guardada no cofre, habilitado manualmente e com limite de gasto.
 - **Marca:** o nome "Regente" não usa "Claude" nem "Anthropic". A UI pode dizer "executa o Claude Code".
 

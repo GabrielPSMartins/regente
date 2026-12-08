@@ -1,7 +1,7 @@
 # ADR-009: Maestro, o agente manager — papel, ferramentas MCP e plano aprovado antes de executar
 
 - **Status:** Proposta
-- **Data:** 2026-12-08
+- **Data:** 2026-12-08 (revisada no mesmo dia com os achados do spike `claudecli`)
 - **Decisores:** Gabriel, amigo
 
 ## Contexto
@@ -28,7 +28,13 @@ Queremos uma porta de entrada em linguagem natural ("implemente o módulo X com 
   - `propose_plan`;
   - `dispatch_task`, `get_task_status`;
   - `ask_human`, `summarize_run`.
-- **Sem** Bash, Edit, Write, WebFetch ou qualquer outro servidor MCP. Na invocação: `--tools ""` (nenhuma ferramenta embutida, a confirmar no spike), `--strict-mcp-config` com só o servidor do Regente e `--allowedTools` listando as ferramentas acima.
+- **Sem** Bash, Edit, Write, WebFetch ou qualquer outro servidor MCP. A restrição é garantida em **quatro camadas** (spike `claudecli`, rodadas 1 e 2, CLI 2.1.340):
+  1. `--tools ""`: nenhuma ferramenta embutida (confirmado: `init.tools` sem embutidas).
+  2. `--strict-mcp-config` + `mcp-config` só com o servidor do Regente. **Obrigatório**: sem ele, os conectores do claude.ai da conta do dono (e-mail, arquivos etc.) entram na sessão com as ferramentas deles.
+  3. O servidor MCP do Regente **filtra o `tools/list` por run**: na sessão do Maestro, só as 7 ferramentas acima existem. `--disallowedTools` cobre qualquer outra que apareça (confirmado: remove a ferramenta da lista vista pelo modelo).
+  4. `--permission-prompt-tool mcp__regente__permission_prompt` e **`--allowedTools` vazio**. O spike mostrou que `--allowedTools` **pula** o aprovador, então não é controle de segurança: toda chamada passa pelo `permission_prompt`, que consulta a política e audita.
+- O Runner **aborta o run** se qualquer `system/init` (há um por turno) listar ferramenta ou servidor MCP fora do esperado.
+- Sem memória automática e sem CLAUDE.md externo: `--restricted` e/ou `--settings '{"autoMemoryEnabled":false}'`, com workspace fora de repositórios alheios (ver `docs/spikes/claudecli.md` §10).
 - **Ciclo:** entender → planejar (`propose_plan` com JSON validado por schema no servidor; plano inválido é rejeitado com erro legível) → **aprovação humana do plano** (card editável) → despachar → acompanhar → consolidar.
 - **Nada roda antes da aprovação do plano.** `dispatch_task` recusa tarefas que não pertençam a um plano aprovado. A verificação fica **no servidor**, não no prompt.
 - Cada tarefa roda **no runner do dono do agente** (ADR-002), com a política daquele agente.
@@ -40,6 +46,7 @@ Queremos uma porta de entrada em linguagem natural ("implemente o módulo X com 
 
 - (+) O Maestro comprometido por prompt injection só consegue propor planos, que ainda precisam de aprovação humana.
 - (+) Auditoria completa: plano proposto, plano aprovado (com hash), cada despacho e cada resultado.
-- (−) Depende de verificar no spike que `--tools ""`, `--strict-mcp-config` e `--allowedTools` restringem de fato as ferramentas do processo `claude`.
+- (−) A restrição depende de flags do CLI que podem mudar entre versões. Por isso: golden files por versão, verificação do `init` em todo run e a camada 3 (filtro no próprio servidor), que não depende do CLI.
+- (−) Combinação `--restricted` + `--mcp-config` + `--permission-prompt-tool` ainda não testada junta: validar no início da Fase 3.
 - (−) Replanejamento é um novo plano e exige nova aprovação. Pode cansar; avaliar "aprovação de diferença pequena" no futuro, em outro ADR.
 - Implementação na Fase 6.5. Este ADR só fixa as regras.
