@@ -1,0 +1,39 @@
+# Build
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+
+# Banco local (pode conter dados e auditoria reais)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+
+# Segredos e configuração local
+.env*
+*.pem
+*.key
+*.age
+secrets/
+
+# Dados de teste gerados localmente (podem conter caminhos, e-mails ou ids reais)
+testdata/**/local-*
+
+# Saídas temporárias dos spikes
+spikes/**/out/
+spikes/**/workdir/
+
+# Claude Code: config pessoal (a do projeto, .claude/settings.json, é versionada)
+.claude/settings.local.json
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Editores e SO
+.idea/
+.vscode/
+*.swp
+.DS_Store
