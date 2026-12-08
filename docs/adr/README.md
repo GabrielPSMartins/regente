@@ -1,0 +1,38 @@
+# Architecture Decision Records
+
+Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é editado: se a decisão mudar, escreve-se um novo ADR que o substitui ("Substituída por ADR-0XX").
+
+**Status possíveis:** Proposta → Aceita (por Gabriel **e** pelo amigo) · Rejeitada · Substituída.
+
+| ADR | Título | Status |
+|---|---|---|
+| [001](ADR-001-monolito-modular-hexagonal.md) | Monólito modular + hexagonal | Proposta |
+| [002](ADR-002-assinatura-via-cli-hub-runner.md) | Assinatura via CLI oficial, Hub/Runner, sem tokens | Proposta |
+| [003](ADR-003-motor-de-workflow-proprio.md) | Motor de workflow próprio em Go vs. LangGraph | Proposta |
+| [004](ADR-004-sqlite-sqlc-goose.md) | SQLite (WAL) + sqlc + goose | Proposta |
+| [009](ADR-009-maestro.md) | Maestro: papel, ferramentas e plano aprovado | Proposta |
+
+ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
+
+## Template
+
+```markdown
+# ADR-0XX: Título
+
+- **Status:** Proposta
+- **Data:** AAAA-MM-DD
+- **Decisores:** Gabriel, <amigo>
+
+## Contexto
+O problema e as forças em jogo.
+
+## Opções consideradas
+1. Opção A: prós / contras
+2. Opção B: prós / contras
+
+## Decisão
+O que foi escolhido e por quê.
+
+## Consequências
+O que fica mais fácil, o que fica mais difícil, o que precisa ser feito.
+```
