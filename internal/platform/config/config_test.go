@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -18,8 +19,9 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	want := Config{Addr: DefaultAddr, DataDir: "/home/x/.local/share/regente", LogLevel: slog.LevelInfo, LogFormat: "json"}
-	if c != want {
+	want := Config{Addr: DefaultAddr, DataDir: "/home/x/.local/share/regente", LogLevel: slog.LevelInfo, LogFormat: "json",
+		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"}}
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
 	if c.DBPath() != "/home/x/.local/share/regente/regente.db" {
@@ -74,6 +76,9 @@ func TestLoadValidation(t *testing.T) {
 		{name: "nível inválido", args: []string{"-log-level", "verbose"}, wantErr: EnvLogLevel},
 		{name: "formato inválido", args: []string{"-log-format", "xml"}, wantErr: EnvLogFormat},
 		{name: "argumento solto", args: []string{"extra"}, wantErr: "inesperados"},
+		{name: "host extra válido", args: []string{"-allowed-hosts", "regente.tailnet.ts.net, 100.64.0.1"}},
+		{name: "host com porta", args: []string{"-allowed-hosts", "exemplo.com:80"}, wantErr: EnvHosts},
+		{name: "host curinga", args: []string{"-allowed-hosts", "*.exemplo.com"}, wantErr: EnvHosts},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,5 +120,17 @@ func TestLoadHelp(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "-data-dir") {
 		t.Fatalf("help sem flags: %q", out.String())
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	c, err := Load([]string{"-addr", "100.64.0.1:8080", "-allow-remote", "true", "-allowed-hosts", "Regente.ts.net,localhost"},
+		envFrom(map[string]string{"HOME": "/h"}), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"localhost", "127.0.0.1", "::1", "100.64.0.1", "regente.ts.net"}
+	if !reflect.DeepEqual(c.AllowedHosts, want) {
+		t.Fatalf("AllowedHosts = %v, queria %v", c.AllowedHosts, want)
 	}
 }
