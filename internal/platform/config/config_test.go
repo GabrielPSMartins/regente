@@ -20,7 +20,8 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := Config{Addr: DefaultAddr, DataDir: "/home/x/.local/share/regente", LogLevel: slog.LevelInfo, LogFormat: "json",
-		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"}}
+		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"},
+		KeySource:    KeySourceKeyring, KeyFile: "/home/x/.config/regente/master.key"}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
@@ -78,6 +79,11 @@ func TestLoadValidation(t *testing.T) {
 		{name: "argumento solto", args: []string{"extra"}, wantErr: "inesperados"},
 		{name: "host extra válido", args: []string{"-allowed-hosts", "regente.tailnet.ts.net, 100.64.0.1"}},
 		{name: "host com porta", args: []string{"-allowed-hosts", "exemplo.com:80"}, wantErr: EnvHosts},
+		{name: "chave em arquivo", args: []string{"-key-source", "file", "-key-file", "/etc/regente/master.key"}},
+		{name: "origem de chave inválida", args: []string{"-key-source", "vault"}, wantErr: EnvKeySource},
+		{name: "chave relativa", args: []string{"-key-source", "file", "-key-file", "master.key"}, wantErr: EnvKeyFile},
+		{name: "chave dentro dos dados", args: []string{"-key-source", "file", "-data-dir", "/d", "-key-file", "/d/sub/master.key"}, wantErr: "não pode ficar dentro"},
+		{name: "chave ao lado dos dados", args: []string{"-key-source", "file", "-data-dir", "/d", "-key-file", "/dados/master.key"}},
 		{name: "host curinga", args: []string{"-allowed-hosts", "*.exemplo.com"}, wantErr: EnvHosts},
 	}
 	for _, tt := range tests {

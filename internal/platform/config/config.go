@@ -24,6 +24,14 @@ const (
 	EnvLogLevel    = "REGENTE_LOG_LEVEL"
 	EnvLogFormat   = "REGENTE_LOG_FORMAT"
 	EnvHosts       = "REGENTE_ALLOWED_HOSTS"
+	EnvKeySource   = "REGENTE_KEY_SOURCE"
+	EnvKeyFile     = "REGENTE_KEY_FILE"
+)
+
+// Origens da chave mestra (ADR-013). Sem fallback automático entre elas.
+const (
+	KeySourceKeyring = "keyring"
+	KeySourceFile    = "file"
 )
 
 // Valores padrão.
@@ -45,6 +53,8 @@ type Config struct {
 	// Protege contra DNS rebinding: um site malicioso que resolva para
 	// 127.0.0.1 não consegue falar com a API. Loopbacks sempre incluídos.
 	AllowedHosts []string
+	KeySource    string // "keyring" ou "file"
+	KeyFile      string // caminho absoluto, usado quando KeySource == "file"
 }
 
 // DBPath é o caminho do arquivo SQLite dentro de DataDir.
@@ -61,6 +71,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 		logLevel:    envOr(getenv, EnvLogLevel, DefaultLogLevel),
 		logFormat:   envOr(getenv, EnvLogFormat, DefaultLogFormat),
 		hosts:       envOr(getenv, EnvHosts, ""),
+		keySource:   envOr(getenv, EnvKeySource, KeySourceKeyring),
+		keyFile:     envOr(getenv, EnvKeyFile, defaultKeyFile(getenv)),
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -70,6 +82,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	fs.StringVar(&raw.dataDir, "data-dir", raw.dataDir, "diretório de dados ("+EnvDataDir+")")
 	fs.StringVar(&raw.logLevel, "log-level", raw.logLevel, "debug|info|warn|error ("+EnvLogLevel+")")
 	fs.StringVar(&raw.logFormat, "log-format", raw.logFormat, "json|text ("+EnvLogFormat+")")
+	fs.StringVar(&raw.keySource, "key-source", raw.keySource, "origem da chave mestra: keyring|file ("+EnvKeySource+")")
+	fs.StringVar(&raw.keyFile, "key-file", raw.keyFile, "arquivo da chave mestra quando key-source=file ("+EnvKeyFile+")")
 	fs.StringVar(&raw.hosts, "allowed-hosts", raw.hosts, "hosts extras aceitos no cabeçalho Host, separados por vírgula ("+EnvHosts+")")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -81,7 +95,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 }
 
 type rawConfig struct {
-	addr, allowRemote, dataDir, logLevel, logFormat, hosts string
+	addr, allowRemote, dataDir, logLevel, logFormat, hosts, keySource, keyFile string
 }
 
 func (r rawConfig) validate() (Config, error) {
@@ -118,6 +132,21 @@ func (r rawConfig) validate() (Config, error) {
 		c.LogFormat = r.logFormat
 	default:
 		errs = append(errs, fmt.Errorf("%s: esperado json ou text", EnvLogFormat))
+	}
+
+	c.KeySource = r.keySource
+	c.KeyFile = filepath.Clean(r.keyFile)
+	switch r.keySource {
+	case KeySourceKeyring:
+	case KeySourceFile:
+		switch {
+		case r.keyFile == "" || !filepath.IsAbs(r.keyFile):
+			errs = append(errs, fmt.Errorf("%s: precisa ser um caminho absoluto", EnvKeyFile))
+		case isWithin(c.KeyFile, c.DataDir):
+			errs = append(errs, fmt.Errorf("%s: não pode ficar dentro de %s (um backup dos dados levaria a chave junto)", EnvKeyFile, EnvDataDir))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("%s: esperado keyring ou file", EnvKeySource))
 	}
 
 	hosts, err := allowedHosts(r.addr, r.hosts)
@@ -190,6 +219,23 @@ func envOr(getenv func(string) string, key, def string) string {
 		return v
 	}
 	return def
+}
+
+// defaultKeyFile: $XDG_CONFIG_HOME/regente/master.key ou $HOME/.config/regente/master.key.
+func defaultKeyFile(getenv func(string) string) string {
+	if x := getenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		return filepath.Join(x, "regente", "master.key")
+	}
+	if h := getenv("HOME"); filepath.IsAbs(h) {
+		return filepath.Join(h, ".config", "regente", "master.key")
+	}
+	return ""
+}
+
+// isWithin informa se path está dentro de dir (ou é o próprio dir).
+func isWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // defaultDataDir segue a XDG Base Directory: $XDG_DATA_HOME/regente ou

@@ -79,6 +79,28 @@ func (d *DB) Ping(ctx context.Context) error {
 	return nil
 }
 
+// Meta lê um valor de app_meta. ok=false se a chave não existe.
+func (d *DB) Meta(ctx context.Context, key string) (value string, ok bool, err error) {
+	err = d.Read.QueryRowContext(ctx, `SELECT value FROM app_meta WHERE key = ?`, key).Scan(&value)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("db: ler app_meta: %w", err)
+	}
+	return value, true, nil
+}
+
+// SetMeta grava (ou atualiza) um valor em app_meta.
+func (d *DB) SetMeta(ctx context.Context, key, value string) error {
+	_, err := d.Write.ExecContext(ctx, `INSERT INTO app_meta(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, key, value)
+	if err != nil {
+		return fmt.Errorf("db: gravar app_meta: %w", err)
+	}
+	return nil
+}
+
 // Close fecha os dois pools.
 func (d *DB) Close() error {
 	return errors.Join(d.Read.Close(), d.Write.Close())

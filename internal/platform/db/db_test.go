@@ -117,3 +117,19 @@ func TestBrokenMigrationFails(t *testing.T) {
 		t.Fatal("migração inválida deveria falhar o Open")
 	}
 }
+
+func TestMeta(t *testing.T) {
+	ctx := context.Background()
+	d := open(t, tempPath(t))
+	if _, ok, err := d.Meta(ctx, "x"); ok || err != nil {
+		t.Fatalf("chave inexistente: ok=%v err=%v", ok, err)
+	}
+	for _, v := range []string{"1", "2"} {
+		if err := d.SetMeta(ctx, "x", v); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok, err := d.Meta(ctx, "x"); !ok || err != nil || got != v {
+			t.Fatalf("Meta = %q %v %v, queria %q", got, ok, err, v)
+		}
+	}
+}
