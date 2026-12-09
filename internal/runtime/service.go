@@ -218,8 +218,9 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 		res.SessionID = started.SessionID
 	}
 	if res.Result == "" && text.Len() > 0 {
-		res.Result, res.Partial = text.String(), res.Status != StatusCompleted
+		res.Result = text.String()
 	}
+	res.Partial = res.Status != StatusCompleted && res.Result != ""
 	if res.DurationMS == 0 {
 		res.DurationMS = s.now().Sub(run.StartedAt).Milliseconds()
 	}
