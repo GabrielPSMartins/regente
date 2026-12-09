@@ -170,9 +170,14 @@ func TestAdminCreateUserAndLoginEndToEnd(t *testing.T) {
 		t.Fatalf("POST sem token CSRF: %d", resp.StatusCode)
 	}
 
+	// 5b. Agentes: cria um agente para o usuário logado.
+	if resp, b := call("POST", "/api/agents", `{"name":"Revisor","model":"haiku"}`, authH); resp.StatusCode != 201 {
+		t.Fatalf("criar agente: %d %s", resp.StatusCode, b)
+	}
+
 	// 6. Auditoria registrou e a cadeia confere.
 	_, ab := call("GET", "/api/audit?limit=100", "", authH)
-	for _, want := range []string{"auth.user.create", "system.start", "auth.login", "vault.secret.create"} {
+	for _, want := range []string{"auth.user.create", "system.start", "auth.login", "vault.secret.create", "agent.create"} {
 		if !strings.Contains(ab, want) {
 			t.Errorf("auditoria sem %s", want)
 		}

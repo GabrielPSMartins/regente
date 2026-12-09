@@ -175,3 +175,31 @@ claude -p --output-format stream-json --verbose --include-partial-messages
 ```
 
 Sem `--allowedTools`. Workspace fora de repositórios com CLAUDE.md alheio. Validar `--restricted` + `--mcp-config` + `--permission-prompt-tool` juntos num spike curto no início da Fase 3, porque essa combinação não foi testada.
+
+## 11. Rodada 3 (08/12/2026): modo restrito, prompt por stdin e fail-closed
+
+Seis chamadas com `--model haiku`, todas com **ambiente limpo** (`env -i HOME PATH LANG CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) e o **prompt entrando por stdin** (sem argumento posicional). Workspace numa pasta temporária com um `CLAUDE.md` marcador na pasta de cima. Golden files: `canary-control`, `canary-restricted`, `restricted-resume-deny`.
+
+| Cenário | Resultado |
+|---|---|
+| Login da assinatura com ambiente limpo | ✅ funciona (`apiKeySource: "none"`); basta `HOME` e `PATH` |
+| Prompt por stdin com `-p` | ✅ funciona; o prompt não aparece na linha de comando (`/proc/<pid>/cmdline` é legível por outros usuários da máquina) |
+| `--restricted --strict-mcp-config --mcp-config '{"mcpServers":{}}' --tools "" --permission-prompts none --settings '{"autoMemoryEnabled":false}'` | ✅ combinação aceita; `tools: []`, `mcp_servers: []`, sem `memory_paths` |
+| `CLAUDE.md` marcador na pasta de cima, fora de repositório git | não carregado, nem no controle (`--setting-sources project`) |
+| O mesmo, dentro de um repositório git | não carregado, nem no controle nem com `--restricted` |
+| `--resume <sid>` no modo restrito | ✅ mesma `session_id`, lembra a pergunta anterior |
+| `--max-turns 3` | aceita (flag **oculta**, não está no `--help`); o limite em si **não foi exercitado** (o run usou 2 turnos) |
+| `--tools Write --permission-prompts none` pedindo para escrever | ✅ **fail-closed**: `system/permission_denied` (`decision_reason: "no approval surface…"`), `tool_result` com `is_error: true`, `permission_decision.source: "config"`, arquivo **não** criado, `permission_denials` no `result` |
+
+**Sobre o vazamento do §10.1 item 3:** não se reproduziu com a memória automática desligada. A explicação mais provável é que a resposta da rodada 2 veio da **memória automática** do projeto (derivada da raiz git), não do `CLAUDE.md`. As defesas continuam todas: workspace fora de repositórios, `--restricted`, memória desligada por env e por `--settings`.
+
+**Invocação adotada na Fase 3** (chat sem ferramentas, ADR-014):
+
+```
+claude -p --output-format stream-json --verbose --include-partial-messages
+  --restricted --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+  --tools "" --permission-prompts none
+  --settings '{"autoMemoryEnabled":false}'
+  --model <m> [--effort <e>] [--max-turns <n>] [--resume <sid>]
+  < prompt (stdin)
+```
