@@ -170,9 +170,19 @@ func TestRunnerDisabledWhenUnset(t *testing.T) {
 func TestCancelTimeoutAndLimits(t *testing.T) {
 	f := setup(t, fake.Executor{Delay: 20 * time.Millisecond, ChunkSize: 1}, 1)
 	ctx := context.Background()
-	run, err := f.svc.Start(ctx, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "uma resposta longa o bastante"})
+	sub, err := f.bus.Subscribe("conversation:cancel")
 	if err != nil {
 		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	run, err := f.svc.Start(ctx, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "uma resposta longa o bastante", Topic: "conversation:cancel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ev := range sub.C { // espera o primeiro pedaço de texto antes de cancelar
+		if ev.Kind == runtime.KindTextDelta {
+			break
+		}
 	}
 	if _, err := f.svc.Start(ctx, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "outra"}); !errors.Is(err, runtime.ErrTooManyRuns) {
 		t.Fatalf("limite simultâneo: %v", err)
@@ -188,8 +198,8 @@ func TestCancelTimeoutAndLimits(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancelamento não terminou a execução")
 	}
-	if st := run.Result().Status; st != runtime.StatusCancelled {
-		t.Fatalf("status: %s", st)
+	if res := run.Result(); res.Status != runtime.StatusCancelled || !res.Partial || res.Result == "" || res.Model != "haiku" {
+		t.Fatalf("cancelada deveria guardar texto parcial e modelo: %+v", res)
 	}
 	if _, err := f.svc.Get("gabriel", run.ID); !errors.Is(err, runtime.ErrRunNotFound) {
 		t.Fatal("execução terminada continua ativa")

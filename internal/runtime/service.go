@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -30,6 +31,9 @@ var (
 
 // MaxPromptSize limita o tamanho de uma mensagem.
 const MaxPromptSize = 100 << 10
+
+// MaxResultSize limita o texto parcial guardado de uma resposta.
+const MaxResultSize = 1 << 20
 
 // Config são os limites do runtime.
 type Config struct {
@@ -183,9 +187,22 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	defer cancel()
 
 	seq := 0
+	var (
+		started RunStarted
+		text    strings.Builder // texto recebido, para guardar resposta parcial (ADR-016)
+	)
 	emit := func(ev Event) {
-		if ev.Kind == KindRunFinished {
+		switch ev.Kind {
+		case KindRunFinished:
 			return // só o serviço publica o fim (contrato do executor)
+		case KindRunStarted:
+			if ev.Started != nil {
+				started = *ev.Started
+			}
+		case KindTextDelta:
+			if text.Len() < MaxResultSize {
+				text.WriteString(ev.Text)
+			}
 		}
 		seq++
 		ev.RunID, ev.Seq, ev.Time = run.ID, seq, s.now().UTC()
@@ -195,6 +212,13 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	res := s.runExecutor(ctx, run.exec, spec, emit)
 	if res.Status == StatusCancelled && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.Status = StatusTimeout
+	}
+	res.Model, res.CLIVersion = started.Model, started.CLIVersion
+	if res.SessionID == "" {
+		res.SessionID = started.SessionID
+	}
+	if res.Result == "" && text.Len() > 0 {
+		res.Result, res.Partial = text.String(), res.Status != StatusCompleted
 	}
 	if res.DurationMS == 0 {
 		res.DurationMS = s.now().Sub(run.StartedAt).Milliseconds()

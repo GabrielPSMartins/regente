@@ -96,4 +96,9 @@ type RunFinished struct {
 	CostUSD    float64 `json:"cost_usd"`
 	NumTurns   int     `json:"num_turns"`
 	DurationMS int64   `json:"duration_ms"`
+	// Preenchidos pelo serviço a partir do run_started.
+	Model      string `json:"model,omitempty"`
+	CLIVersion string `json:"cli_version,omitempty"`
+	// Partial indica que Result é só o texto recebido antes de cancelar/falhar.
+	Partial bool `json:"partial,omitempty"`
 }
