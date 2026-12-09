@@ -21,7 +21,8 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Config{Addr: DefaultAddr, DataDir: "/home/x/.local/share/regente", LogLevel: slog.LevelInfo, LogFormat: "json",
 		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"},
-		KeySource:    KeySourceKeyring, KeyFile: "/home/x/.config/regente/master.key"}
+		KeySource:    KeySourceKeyring, KeyFile: "/home/x/.config/regente/master.key",
+		Executor: ExecutorFake, MaxRuns: DefaultMaxRuns}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
@@ -85,6 +86,11 @@ func TestLoadValidation(t *testing.T) {
 		{name: "chave dentro dos dados", args: []string{"-key-source", "file", "-data-dir", "/d", "-key-file", "/d/sub/master.key"}, wantErr: "não pode ficar dentro"},
 		{name: "chave ao lado dos dados", args: []string{"-key-source", "file", "-data-dir", "/d", "-key-file", "/dados/master.key"}},
 		{name: "host curinga", args: []string{"-allowed-hosts", "*.exemplo.com"}, wantErr: EnvHosts},
+		{name: "executor claude", args: []string{"-executor", "claude", "-runner-user", "gabriel"}},
+		{name: "executor inválido", env: map[string]string{EnvExecutor: "api"}, wantErr: EnvExecutor},
+		{name: "claude relativo", args: []string{"-claude-bin", "claude"}, wantErr: EnvClaudeBin},
+		{name: "max runs zero", args: []string{"-max-runs-per-user", "0"}, wantErr: EnvMaxRuns},
+		{name: "max runs texto", env: map[string]string{EnvMaxRuns: "muitas"}, wantErr: EnvMaxRuns},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

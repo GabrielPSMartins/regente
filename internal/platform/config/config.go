@@ -26,6 +26,17 @@ const (
 	EnvHosts       = "REGENTE_ALLOWED_HOSTS"
 	EnvKeySource   = "REGENTE_KEY_SOURCE"
 	EnvKeyFile     = "REGENTE_KEY_FILE"
+	EnvRunnerUser  = "REGENTE_RUNNER_USER"
+	EnvExecutor    = "REGENTE_EXECUTOR"
+	EnvClaudeBin   = "REGENTE_CLAUDE_BIN"
+	EnvMaxRuns     = "REGENTE_MAX_RUNS_PER_USER"
+)
+
+// Executores de agentes (ADR-014). O padrão é o fake: subir o servidor em
+// desenvolvimento nunca consome assinatura sem pedir.
+const (
+	ExecutorFake   = "fake"
+	ExecutorClaude = "claude"
 )
 
 // Origens da chave mestra (ADR-013). Sem fallback automático entre elas.
@@ -39,6 +50,7 @@ const (
 	DefaultAddr      = "127.0.0.1:8080"
 	DefaultLogLevel  = "info"
 	DefaultLogFormat = "json"
+	DefaultMaxRuns   = 2
 	dbFileName       = "regente.db"
 )
 
@@ -55,7 +67,19 @@ type Config struct {
 	AllowedHosts []string
 	KeySource    string // "keyring" ou "file"
 	KeyFile      string // caminho absoluto, usado quando KeySource == "file"
+	// RunnerUser é o username cujos agentes esta máquina executa, com o
+	// claude logado na conta dessa pessoa (ADR-014). Vazio: ninguém executa.
+	RunnerUser string
+	Executor   string // "fake" ou "claude"
+	ClaudeBin  string // caminho do claude; vazio = procura no PATH
+	MaxRuns    int    // execuções simultâneas por pessoa
 }
+
+// WorkspacesDir é onde ficam os workspaces dos agentes (fora de repositórios).
+func (c Config) WorkspacesDir() string { return filepath.Join(c.DataDir, "workspaces") }
+
+// RuntimeTmpDir guarda arquivos temporários das execuções (instruções).
+func (c Config) RuntimeTmpDir() string { return filepath.Join(c.DataDir, "tmp") }
 
 // DBPath é o caminho do arquivo SQLite dentro de DataDir.
 func (c Config) DBPath() string { return filepath.Join(c.DataDir, dbFileName) }
@@ -73,6 +97,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 		hosts:       envOr(getenv, EnvHosts, ""),
 		keySource:   envOr(getenv, EnvKeySource, KeySourceKeyring),
 		keyFile:     envOr(getenv, EnvKeyFile, defaultKeyFile(getenv)),
+		runnerUser:  envOr(getenv, EnvRunnerUser, ""),
+		executor:    envOr(getenv, EnvExecutor, ExecutorFake),
+		claudeBin:   envOr(getenv, EnvClaudeBin, ""),
+		maxRuns:     envOr(getenv, EnvMaxRuns, strconv.Itoa(DefaultMaxRuns)),
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -85,6 +113,10 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	fs.StringVar(&raw.keySource, "key-source", raw.keySource, "origem da chave mestra: keyring|file ("+EnvKeySource+")")
 	fs.StringVar(&raw.keyFile, "key-file", raw.keyFile, "arquivo da chave mestra quando key-source=file ("+EnvKeyFile+")")
 	fs.StringVar(&raw.hosts, "allowed-hosts", raw.hosts, "hosts extras aceitos no cabeçalho Host, separados por vírgula ("+EnvHosts+")")
+	fs.StringVar(&raw.runnerUser, "runner-user", raw.runnerUser, "username cujos agentes esta máquina executa ("+EnvRunnerUser+")")
+	fs.StringVar(&raw.executor, "executor", raw.executor, "fake|claude: quem executa os agentes ("+EnvExecutor+")")
+	fs.StringVar(&raw.claudeBin, "claude-bin", raw.claudeBin, "caminho absoluto do claude; vazio procura no PATH ("+EnvClaudeBin+")")
+	fs.StringVar(&raw.maxRuns, "max-runs-per-user", raw.maxRuns, "execuções simultâneas por pessoa ("+EnvMaxRuns+")")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -96,6 +128,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 
 type rawConfig struct {
 	addr, allowRemote, dataDir, logLevel, logFormat, hosts, keySource, keyFile string
+	runnerUser, executor, claudeBin, maxRuns                                   string
 }
 
 func (r rawConfig) validate() (Config, error) {
@@ -148,6 +181,23 @@ func (r rawConfig) validate() (Config, error) {
 	default:
 		errs = append(errs, fmt.Errorf("%s: esperado keyring ou file", EnvKeySource))
 	}
+
+	c.RunnerUser = strings.ToLower(r.runnerUser)
+	switch r.executor {
+	case ExecutorFake, ExecutorClaude:
+		c.Executor = r.executor
+	default:
+		errs = append(errs, fmt.Errorf("%s: esperado fake ou claude", EnvExecutor))
+	}
+	if r.claudeBin != "" && !filepath.IsAbs(r.claudeBin) {
+		errs = append(errs, fmt.Errorf("%s: precisa ser um caminho absoluto", EnvClaudeBin))
+	}
+	c.ClaudeBin = r.claudeBin
+	n, err := strconv.Atoi(r.maxRuns)
+	if err != nil || n < 1 || n > 10 {
+		errs = append(errs, fmt.Errorf("%s: esperado um número de 1 a 10", EnvMaxRuns))
+	}
+	c.MaxRuns = n
 
 	hosts, err := allowedHosts(r.addr, r.hosts)
 	if err != nil {

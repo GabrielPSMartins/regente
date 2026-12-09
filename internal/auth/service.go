@@ -218,6 +218,19 @@ func (s *Service) recordLogin(ctx context.Context, userID string, out auditlog.O
 	return s.audit.Record(ctx, auditlog.Entry{Actor: actor, Action: "auth.login", Outcome: out, Details: details})
 }
 
+// LookupUser devolve a identidade de um usuário ativo pelo username (usado
+// na inicialização para resolver REGENTE_RUNNER_USER).
+func (s *Service) LookupUser(ctx context.Context, username string) (Identity, error) {
+	u, err := s.users.UserByUsername(ctx, strings.ToLower(strings.TrimSpace(username)))
+	if err != nil {
+		return Identity{}, err
+	}
+	if u.Disabled {
+		return Identity{}, ErrNotFound
+	}
+	return u.Identity(), nil
+}
+
 // Authenticate valida o token do cookie e devolve a identidade e a sessão.
 func (s *Service) Authenticate(ctx context.Context, token string) (Identity, Session, error) {
 	if token == "" {

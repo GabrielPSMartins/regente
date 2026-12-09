@@ -11,19 +11,24 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime/debug"
+	rtdebug "runtime/debug"
 	"syscall"
 	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/agents"
 	"github.com/GabrielPSMartins/regente/internal/audit"
 	"github.com/GabrielPSMartins/regente/internal/auth"
+	"github.com/GabrielPSMartins/regente/internal/conversations"
+	"github.com/GabrielPSMartins/regente/internal/eventbus"
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
 	"github.com/GabrielPSMartins/regente/internal/platform/config"
 	"github.com/GabrielPSMartins/regente/internal/platform/db"
 	"github.com/GabrielPSMartins/regente/internal/platform/httpserver"
 	"github.com/GabrielPSMartins/regente/internal/platform/keys"
 	"github.com/GabrielPSMartins/regente/internal/platform/logging"
+	"github.com/GabrielPSMartins/regente/internal/runtime"
+	"github.com/GabrielPSMartins/regente/internal/runtime/claudecli"
+	"github.com/GabrielPSMartins/regente/internal/runtime/fake"
 	"github.com/GabrielPSMartins/regente/internal/vault"
 	"github.com/GabrielPSMartins/regente/migrations"
 )
@@ -122,6 +127,12 @@ const auditVerifyInterval = 6 * time.Hour
 
 // sessionSweepInterval é o intervalo da limpeza de sessões expiradas.
 const sessionSweepInterval = 30 * time.Minute
+
+// eventBufferSize é a fila por assinante do bus; quem enche é desconectado.
+const eventBufferSize = 256
+
+// runtimeShutdownTimeout limita a espera por execuções no encerramento.
+const runtimeShutdownTimeout = 15 * time.Second
 
 // currentUserID adapta auth.IdentityFrom ao formato que cofre e agentes
 // esperam, sem que importem auth (ADR-001).
@@ -242,6 +253,34 @@ func serve(ctx context.Context, args []string, e env) error {
 	agentsSvc := agents.NewService(agents.NewSQLiteRepository(c.db), c.audit)
 	agents.NewHandler(agentsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
+	// Execução de agentes (ADR-014): só os agentes do RunnerUser rodam aqui.
+	runner, err := localRunner(ctx, cfg, e, c.auth, log)
+	if err != nil {
+		return err
+	}
+	bus := eventbus.New[runtime.Event](eventBufferSize)
+	defer bus.Close()
+	rt := runtime.NewService(runtime.Config{MaxConcurrentPerUser: cfg.MaxRuns, WorkspaceRoot: cfg.WorkspacesDir()},
+		agentsForRuntime{agentsSvc}, runner, bus, c.audit, log)
+	convs := conversations.NewService(conversations.NewSQLiteRepository(c.db), agentsForConversations{agentsSvc},
+		runsForConversations{rt}, c.audit, log)
+	if err := convs.Recover(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		// Encerramento em ordem: cancela as execuções, espera gravarem a
+		// resposta (parcial) e só então o banco fecha (defer anterior).
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runtimeShutdownTimeout)
+		defer cancel()
+		if err := rt.Close(sctx); err != nil {
+			log.Error("encerrar execuções", "err", err)
+		}
+		if err := convs.Close(sctx); err != nil {
+			log.Error("encerrar conversas", "err", err)
+		}
+	}()
+	conversations.NewHandler(convs, currentUserID, busStream{bus}, log).Register(mux, authHTTP.Protect)
+
 	// CSRF, camada 1: recusa requisições cross-origin que mudam estado
 	// (Sec-Fetch-Site/Origin). As camadas 2 e 3 são o cookie SameSite=Strict
 	// e o X-CSRF-Token exigido por auth.Protect.
@@ -258,9 +297,30 @@ func serve(ctx context.Context, args []string, e env) error {
 	return httpserver.Serve(ctx, httpserver.New(cfg.Addr, handler, log), httpserver.ShutdownTimeout, log, e.ready)
 }
 
+// localRunner monta o runner desta máquina. Sem REGENTE_RUNNER_USER nada
+// executa; o executor claude só é usado quando pedido explicitamente.
+func localRunner(ctx context.Context, cfg config.Config, e env, users *auth.Service, log *slog.Logger) (runtime.LocalRunner, error) {
+	if cfg.RunnerUser == "" {
+		log.WarnContext(ctx, "nenhum runner configurado: agentes não serão executados", "env", config.EnvRunnerUser)
+		return runtime.LocalRunner{}, nil
+	}
+	id, err := users.LookupUser(ctx, cfg.RunnerUser)
+	if err != nil {
+		return runtime.LocalRunner{}, fmt.Errorf("%s=%q: usuário não encontrado ou desativado", config.EnvRunnerUser, cfg.RunnerUser)
+	}
+	var ex runtime.AgentExecutor = fake.Executor{Delay: 30 * time.Millisecond, ChunkSize: 8}
+	if cfg.Executor == config.ExecutorClaude {
+		if ex, err = claudecli.New(claudecli.Options{Bin: cfg.ClaudeBin, Getenv: e.getenv, TmpDir: cfg.RuntimeTmpDir(), Log: log}); err != nil {
+			return runtime.LocalRunner{}, err
+		}
+	}
+	log.InfoContext(ctx, "runner local", "user", cfg.RunnerUser, "executor", ex.Name())
+	return runtime.LocalRunner{UserID: id.ID, Executor: ex}, nil
+}
+
 // version monta "módulo versão (commit[-dirty])" a partir do build info.
 func version() string {
-	bi, ok := debug.ReadBuildInfo()
+	bi, ok := rtdebug.ReadBuildInfo()
 	if !ok {
 		return "regente (desconhecida)"
 	}
