@@ -1,0 +1,320 @@
+package runtime
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
+)
+
+// Erros do serviço.
+var (
+	ErrAgentNotFound = errors.New("agente não encontrado")
+	ErrForbidden     = errors.New("o agente pertence a outra pessoa")
+	ErrNoRunner      = errors.New("runner indisponível: este Hub só executa agentes do usuário configurado em REGENTE_RUNNER_USER")
+	ErrTooManyRuns   = errors.New("limite de execuções simultâneas atingido; aguarde uma terminar")
+	ErrRunNotFound   = errors.New("execução não encontrada")
+	ErrBadPrompt     = errors.New("mensagem vazia, maior que 100 KiB ou com UTF-8 inválido")
+	ErrShuttingDown  = errors.New("o servidor está encerrando")
+)
+
+// MaxPromptSize limita o tamanho de uma mensagem.
+const MaxPromptSize = 100 << 10
+
+// Config são os limites do runtime.
+type Config struct {
+	// RunnerUser é o id do único usuário cujos agentes este Hub executa
+	// (ADR-014). Vazio desliga a execução.
+	RunnerUser string
+	// MaxConcurrentPerUser limita execuções simultâneas por pessoa (protege
+	// também o limite da assinatura).
+	MaxConcurrentPerUser int
+	// WorkspaceRoot é <data-dir>/workspaces.
+	WorkspaceRoot string
+}
+
+// StartRequest é um pedido para executar um agente.
+type StartRequest struct {
+	UserID          string
+	AgentID         string
+	Prompt          string
+	ResumeSessionID string
+	// Topic é um tópico extra onde os eventos também saem (ex.:
+	// "conversation:<id>"). Quem chama assina ANTES do Start, para não
+	// perder os primeiros eventos.
+	Topic string
+}
+
+// Run é uma execução em andamento ou terminada.
+type Run struct {
+	ID        string
+	AgentID   string
+	UserID    string
+	StartedAt time.Time
+
+	topic  string
+	cancel context.CancelFunc
+	done   chan struct{}
+	result RunFinished
+}
+
+// Done fecha quando a execução termina.
+func (r *Run) Done() <-chan struct{} { return r.done }
+
+// Result devolve o resultado; só é válido depois de Done.
+func (r *Run) Result() RunFinished { <-r.done; return r.result }
+
+// Service controla o ciclo de vida das execuções.
+type Service struct {
+	cfg    Config
+	agents AgentSource
+	exec   AgentExecutor
+	pub    Publisher
+	audit  auditlog.Logger
+	log    *slog.Logger
+	now    func() time.Time
+
+	wg       sync.WaitGroup
+	mu       sync.Mutex
+	runs     map[string]*Run
+	perUser  map[string]int
+	stopping bool
+}
+
+// NewService cria o serviço.
+func NewService(cfg Config, agents AgentSource, exec AgentExecutor, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
+	if cfg.MaxConcurrentPerUser <= 0 {
+		cfg.MaxConcurrentPerUser = 2
+	}
+	return &Service{
+		cfg: cfg, agents: agents, exec: exec, pub: pub, audit: audit, log: log, now: time.Now,
+		runs: map[string]*Run{}, perUser: map[string]int{},
+	}
+}
+
+// Start valida o pedido e inicia a execução em segundo plano. Os eventos
+// saem no tópico RunTopic(run.ID).
+func (s *Service) Start(ctx context.Context, req StartRequest) (*Run, error) {
+	run, spec, maxDur, err := s.prepare(ctx, req)
+	target := "agent:" + req.AgentID
+	if err != nil {
+		out := auditlog.Failure
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoRunner) || errors.Is(err, ErrTooManyRuns) {
+			out = auditlog.Denied
+		}
+		return nil, errors.Join(err, s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + req.UserID, Action: "run.start",
+			Target: target, Outcome: out, Details: map[string]string{"reason": err.Error()}}))
+	}
+	if err := s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + req.UserID, Action: "run.start", Target: target,
+		Outcome: auditlog.Success, Details: map[string]string{
+			"run_id": run.ID, "executor": s.exec.Name(), "model": spec.Model, "resume": strconv.FormatBool(spec.ResumeSessionID != ""),
+		}}); err != nil {
+		s.release(run) // sem auditoria, não executa
+		s.wg.Done()
+		return nil, err
+	}
+
+	// A execução sobrevive à requisição HTTP (WithoutCancel mantém os valores,
+	// como o request_id) e termina por Cancel, Close ou duração máxima. O
+	// contexto é criado aqui, antes da goroutine, para que um Cancel logo
+	// após o Start sempre funcione.
+	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), maxDur)
+	s.mu.Lock()
+	run.cancel = cancel
+	if s.stopping { // Close chegou entre o prepare e aqui: já nasce cancelada
+		cancel()
+	}
+	s.mu.Unlock()
+	go s.execute(runCtx, cancel, run, spec)
+	return run, nil
+}
+
+func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec, time.Duration, error) {
+	if req.Prompt == "" || len(req.Prompt) > MaxPromptSize || !utf8.ValidString(req.Prompt) {
+		return nil, RunSpec{}, 0, ErrBadPrompt
+	}
+	a, err := s.agents.AgentForRun(ctx, req.AgentID)
+	if err != nil {
+		return nil, RunSpec{}, 0, err
+	}
+	if a.Owner != req.UserID {
+		return nil, RunSpec{}, 0, ErrForbidden
+	}
+	// Regra 1 do projeto: só executa com a assinatura de quem é dono do agente.
+	if s.cfg.RunnerUser == "" || a.Owner != s.cfg.RunnerUser {
+		return nil, RunSpec{}, 0, ErrNoRunner
+	}
+	ws := filepath.Join(s.cfg.WorkspaceRoot, a.ID)
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		return nil, RunSpec{}, 0, fmt.Errorf("criar workspace: %w", err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.stopping:
+		return nil, RunSpec{}, 0, ErrShuttingDown
+	case s.perUser[req.UserID] >= s.cfg.MaxConcurrentPerUser:
+		return nil, RunSpec{}, 0, ErrTooManyRuns
+	}
+	run := &Run{ID: newRunID(), AgentID: a.ID, UserID: req.UserID, StartedAt: s.now().UTC(), topic: req.Topic, done: make(chan struct{})}
+	s.runs[run.ID] = run
+	s.perUser[req.UserID]++
+	s.wg.Add(1) // reservado aqui, sob o lock que confere stopping: Close sempre espera por esta execução
+	spec := RunSpec{
+		RunID: run.ID, AgentID: a.ID, OwnerID: a.Owner, Model: a.Model, Effort: a.Effort,
+		Instructions: a.Instructions, Prompt: req.Prompt, ResumeSessionID: req.ResumeSessionID,
+		MaxTurns: a.MaxTurns, Workspace: ws,
+	}
+	return run, spec, a.MaxDuration, nil
+}
+
+func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *Run, spec RunSpec) {
+	defer s.wg.Done()
+	defer cancel()
+
+	seq := 0
+	emit := func(ev Event) {
+		if ev.Kind == KindRunFinished {
+			return // só o serviço publica o fim (contrato do executor)
+		}
+		seq++
+		ev.RunID, ev.Seq, ev.Time = run.ID, seq, s.now().UTC()
+		s.publish(run, ev)
+	}
+
+	res := s.runExecutor(ctx, spec, emit)
+	if res.Status == StatusCancelled && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		res.Status = StatusTimeout
+	}
+	if res.DurationMS == 0 {
+		res.DurationMS = s.now().Sub(run.StartedAt).Milliseconds()
+	}
+	seq++
+	s.publish(run, Event{RunID: run.ID, Seq: seq, Time: s.now().UTC(), Kind: KindRunFinished, Finished: &res})
+
+	out := auditlog.Success
+	if res.Status != StatusCompleted {
+		out = auditlog.Failure
+	}
+	actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer acancel()
+	if err := s.audit.Record(actx, auditlog.Entry{Actor: "agent:" + run.AgentID, Action: "run.finish", Target: "run:" + run.ID,
+		Outcome: out, Details: map[string]string{
+			"status": string(res.Status), "turns": strconv.Itoa(res.NumTurns),
+			"output_tokens": strconv.FormatInt(res.Usage.OutputTokens, 10), "duration_ms": strconv.FormatInt(res.DurationMS, 10),
+		}}); err != nil {
+		s.log.Error("auditar fim de execução", "run_id", run.ID, "err", err)
+	}
+
+	run.result = res
+	s.release(run)
+	close(run.done)
+}
+
+func (s *Service) publish(run *Run, ev Event) {
+	s.pub.Publish(RunTopic(run.ID), ev)
+	if run.topic != "" {
+		s.pub.Publish(run.topic, ev)
+	}
+}
+
+// runExecutor isola panics do adapter: uma execução com defeito vira
+// StatusFailed e não derruba o Hub.
+func (s *Service) runExecutor(ctx context.Context, spec RunSpec, emit Emit) (res RunFinished) {
+	defer func() {
+		if p := recover(); p != nil {
+			s.log.Error("panic no executor", "run_id", spec.RunID, "panic", fmt.Sprint(p))
+			res = RunFinished{Status: StatusFailed, Error: "erro interno do executor"}
+		}
+	}()
+	return s.exec.Execute(ctx, spec, emit)
+}
+
+func (s *Service) release(run *Run) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.runs[run.ID]; !ok {
+		return
+	}
+	delete(s.runs, run.ID)
+	if s.perUser[run.UserID]--; s.perUser[run.UserID] <= 0 {
+		delete(s.perUser, run.UserID)
+	}
+}
+
+// Cancel interrompe uma execução do usuário.
+func (s *Service) Cancel(ctx context.Context, userID, runID string) error {
+	err := s.cancel(userID, runID)
+	out := auditlog.Success
+	switch {
+	case errors.Is(err, ErrForbidden):
+		out = auditlog.Denied
+	case err != nil:
+		out = auditlog.Failure
+	}
+	return errors.Join(err, s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + userID, Action: "run.cancel", Target: "run:" + runID, Outcome: out}))
+}
+
+func (s *Service) cancel(userID, runID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, ok := s.runs[runID]
+	switch {
+	case !ok:
+		return ErrRunNotFound
+	case run.UserID != userID:
+		return ErrForbidden
+	}
+	if run.cancel != nil {
+		run.cancel()
+	}
+	return nil
+}
+
+// Get devolve uma execução ativa do usuário.
+func (s *Service) Get(userID, runID string) (*Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run, ok := s.runs[runID]
+	if !ok || run.UserID != userID {
+		return nil, ErrRunNotFound
+	}
+	return run, nil
+}
+
+// Close cancela todas as execuções e espera terminarem (ou ctx expirar).
+func (s *Service) Close(ctx context.Context) error {
+	s.mu.Lock()
+	s.stopping = true
+	for _, r := range s.runs {
+		if r.cancel != nil {
+			r.cancel()
+		}
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("runtime: execuções não terminaram a tempo: %w", ctx.Err())
+	}
+}
+
+func newRunID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read nunca falha (Go 1.24+)
+	return hex.EncodeToString(b[:])
+}

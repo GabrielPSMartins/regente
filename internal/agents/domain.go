@@ -34,8 +34,16 @@ const (
 // Aliases do CLI (claude --help, 2.1.340) ou nome completo de modelo.
 var modelPattern = regexp.MustCompile(`^(fable|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.-]{2,62})$`)
 
-// Níveis aceitos por --effort (claude --help, 2.1.340). Vazio = padrão do CLI.
-var efforts = map[string]bool{"": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+// validEffort aceita os níveis de --effort (claude --help, 2.1.340). Vazio =
+// padrão do CLI. É uma função, e não um map de pacote, para não haver estado
+// global mutável (regra 3 do CLAUDE.md).
+func validEffort(e string) bool {
+	switch e {
+	case "", "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
+}
 
 // Agent é a definição de um agente. Ferramentas, skills, servidores MCP e
 // política entram nas fases 4, 6 e 7.
@@ -95,7 +103,7 @@ func (s Spec) normalize() (Spec, error) {
 	if !modelPattern.MatchString(s.Model) {
 		p = append(p, "modelo inválido: use fable, opus, sonnet, haiku ou um nome completo claude-...")
 	}
-	if !efforts[s.Effort] {
+	if !validEffort(s.Effort) {
 		p = append(p, "esforço inválido: low, medium, high, xhigh ou max")
 	}
 	if len(s.Instructions) > MaxInstructionsLen || !utf8.ValidString(s.Instructions) {
