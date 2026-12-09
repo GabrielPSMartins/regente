@@ -73,7 +73,7 @@ A senha é digitada sem eco. Um QR aparece no terminal: escaneie com o app auten
 ./bin/regente serve          # ou: make run
 ```
 
-Na primeira execução, a chave mestra é criada no chaveiro do sistema (keyring). Sem keyring, use `REGENTE_KEY_SOURCE=file`. **Guarde um backup da chave:** sem ela, o banco não abre e os segredos não podem ser decifrados.
+Na primeira execução, a chave mestra é criada no chaveiro do sistema (keyring). Sem keyring, use `REGENTE_KEY_SOURCE=file`: o arquivo é criado automaticamente com permissão 0600 e contém 32 bytes em base64 (se for criá-lo à mão, use `head -c 32 /dev/urandom | base64`). **Guarde um backup da chave:** sem ela, o banco não abre e os segredos não podem ser decifrados.
 
 ### Configuração
 
