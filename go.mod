@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/zalando/go-keyring v0.2.8
+	golang.org/x/crypto v0.60.0
 	modernc.org/sqlite v1.64.0
 )
 
