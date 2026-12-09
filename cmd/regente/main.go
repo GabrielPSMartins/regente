@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GabrielPSMartins/regente/internal/agents"
 	"github.com/GabrielPSMartins/regente/internal/audit"
 	"github.com/GabrielPSMartins/regente/internal/auth"
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
@@ -122,8 +123,8 @@ const auditVerifyInterval = 6 * time.Hour
 // sessionSweepInterval é o intervalo da limpeza de sessões expiradas.
 const sessionSweepInterval = 30 * time.Minute
 
-// currentUserID adapta auth.IdentityFrom ao formato que o cofre espera, sem
-// que vault importe auth (ADR-001).
+// currentUserID adapta auth.IdentityFrom ao formato que cofre e agentes
+// esperam, sem que importem auth (ADR-001).
 func currentUserID(ctx context.Context) (string, bool) {
 	id, ok := auth.IdentityFrom(ctx)
 	return id.ID, ok
@@ -238,6 +239,8 @@ func serve(ctx context.Context, args []string, e env) error {
 	authHTTP.Register(mux)
 	audit.NewHandler(c.audit, log).Register(mux, authHTTP.ProtectAdmin)
 	vault.NewHandler(vaultSvc, currentUserID, log).Register(mux, authHTTP.Protect)
+	agentsSvc := agents.NewService(agents.NewSQLiteRepository(c.db), c.audit)
+	agents.NewHandler(agentsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
 	// CSRF, camada 1: recusa requisições cross-origin que mudam estado
 	// (Sec-Fetch-Site/Origin). As camadas 2 e 3 são o cookie SameSite=Strict
