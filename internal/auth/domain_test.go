@@ -83,7 +83,7 @@ func TestPasswordHashing(t *testing.T) {
 	if h == hashPassword("senha muito boa", p) {
 		t.Fatal("salt não é aleatório")
 	}
-	ok, rehash, err := verifyPassword("senha muito boa", h, defaultArgon)
+	ok, rehash, err := verifyPassword("senha muito boa", h, defaultArgon())
 	if err != nil || !ok || !rehash {
 		t.Fatalf("verify: ok=%v rehash=%v err=%v", ok, rehash, err)
 	}

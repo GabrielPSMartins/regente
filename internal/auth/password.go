@@ -20,8 +20,11 @@ type argonParams struct {
 	KeyLen  uint32
 }
 
-// defaultArgon é o perfil usado em hashes novos.
-var defaultArgon = argonParams{Memory: 64 * 1024, Time: 3, Threads: 2, SaltLen: 16, KeyLen: 32}
+// defaultArgon é o perfil usado em hashes novos. É função, e não var de
+// pacote, para não haver estado global mutável (regra 3).
+func defaultArgon() argonParams {
+	return argonParams{Memory: 64 * 1024, Time: 3, Threads: 2, SaltLen: 16, KeyLen: 32}
+}
 
 // Limites de senha.
 const (

@@ -41,7 +41,7 @@ type Service struct {
 // NewService cria o serviço. Calcula um hash de referência na criação, o que
 // custa alguns décimos de segundo.
 func NewService(users UserRepository, sessions SessionStore, cipher Cipher, audit auditlog.Logger, log *slog.Logger) *Service {
-	return newService(users, sessions, cipher, audit, log, defaultArgon, time.Now)
+	return newService(users, sessions, cipher, audit, log, defaultArgon(), time.Now)
 }
 
 func newService(users UserRepository, sessions SessionStore, cipher Cipher, audit auditlog.Logger, log *slog.Logger,
