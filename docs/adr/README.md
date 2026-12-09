@@ -15,6 +15,9 @@ Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é e
 | [011](ADR-011-autenticacao.md) | Autenticação: argon2id, TOTP próprio, sessões, CSRF | Aceita (Gabriel) |
 | [012](ADR-012-auditoria-hmac.md) | Auditoria append-only com cadeia HMAC-SHA256 | Aceita (Gabriel) |
 | [013](ADR-013-cofre-e-chave-mestra.md) | Cofre AES-256-GCM e chave mestra (keyring ou arquivo) | Aceita (Gabriel) |
+| [014](ADR-014-runtime-claudecli.md) | Runtime: runner local do dono, chat sem ferramentas, processo isolado | Aceita (Gabriel) |
+| [015](ADR-015-streaming-websocket.md) | Streaming via WebSocket (`coder/websocket`) | Aceita (Gabriel) |
+| [016](ADR-016-persistencia-de-execucoes.md) | Persistir mensagens e resumo do run, não os deltas | Aceita (Gabriel) |
 
 ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
 
