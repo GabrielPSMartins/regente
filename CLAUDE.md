@@ -44,7 +44,7 @@ docs/                 ADRs, threat model, relatórios de spike
 | `repo_sqlite.go` | adapter de persistência |
 | `*_test.go` | testes junto do código; domínio com testes de tabela |
 
-Um módulo **não** importa `internal/<outro-módulo>` diretamente para chamar a implementação: depende do port, e a ligação é feita em `cmd/regente/main.go`.
+Um módulo **não** importa `internal/<outro-módulo>` diretamente para chamar a implementação: depende do port, e a ligação é feita em `cmd/regente/main.go`. Essa regra é verificada por `internal/archtest` (roda no `make test`): só `internal/platform` e `internal/eventbus` são compartilhados.
 
 ## Comandos
 
