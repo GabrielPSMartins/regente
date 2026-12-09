@@ -33,7 +33,7 @@ Dois usuários conhecidos, sem cadastro público. O Hub controla agentes que exe
 ## Decisão
 
 - **argon2id** com `m=64 MiB, t=3, p=2`, salt de 16 bytes e chave de 32 bytes, em formato PHC (`$argon2id$v=19$m=65536,t=3,p=2$salt$hash`). Os parâmetros ficam no hash: dá para endurecer depois, rehashando no próximo login. Comparação em tempo constante.
-- **TOTP próprio:** segredo de 20 bytes, janela de ±1 passo e **anti-replay** (guarda o último passo aceito por usuário; um código não vale duas vezes). O segredo do TOTP fica **cifrado no cofre** (ADR-013), nunca em texto puro.
+- **TOTP próprio:** segredo de 20 bytes, janela de ±1 passo e **anti-replay** (guarda o último passo aceito por usuário; um código não vale duas vezes). O segredo do TOTP fica **cifrado** com a mesma construção do cofre (AES-256-GCM, ADR-013), mas com subchave própria (`regente auth totp aes v1`) e AAD amarrado ao id do usuário; nunca em texto puro.
 - **Sessões:** token de 32 bytes de `crypto/rand` no cookie `__Host-regente_session` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`). **O banco guarda só o SHA-256 do token.** Expiração deslizante (12 h de inatividade, máximo de 7 dias), rotação a cada login e revogação no logout.
 - **CSRF:** `http.CrossOriginProtection` (stdlib) em todas as rotas que mudam estado, `SameSite=Strict` e um token por sessão exigido no cabeçalho `X-CSRF-Token` em métodos que não sejam GET/HEAD.
 - **Força bruta:** limite em memória por IP e por usuário, com bloqueio progressivo (backoff exponencial até 15 min). Toda falha é auditada. A mensagem de erro é sempre genérica ("credenciais inválidas"), sem dizer se o erro foi no usuário, na senha ou no TOTP.

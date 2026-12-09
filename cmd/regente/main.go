@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,12 +16,14 @@ import (
 	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/audit"
+	"github.com/GabrielPSMartins/regente/internal/auth"
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
 	"github.com/GabrielPSMartins/regente/internal/platform/config"
 	"github.com/GabrielPSMartins/regente/internal/platform/db"
 	"github.com/GabrielPSMartins/regente/internal/platform/httpserver"
 	"github.com/GabrielPSMartins/regente/internal/platform/keys"
 	"github.com/GabrielPSMartins/regente/internal/platform/logging"
+	"github.com/GabrielPSMartins/regente/internal/vault"
 	"github.com/GabrielPSMartins/regente/migrations"
 )
 
@@ -35,6 +38,7 @@ const usage = `uso: regente <comando> [flags]
 
 comandos:
   serve     sobe o Hub (HTTP em 127.0.0.1 por padrão)
+  admin     administração local (admin create-user)
   version   mostra a versão do binário
   help      mostra esta ajuda
 
@@ -47,6 +51,8 @@ type env struct {
 	getenv         func(string) string
 	stdout, stderr io.Writer
 	ready          func(net.Addr) // opcional: avisado quando o HTTP está no ar
+	stdin          io.Reader      // entrada do admin (código TOTP)
+	readPassword   func(prompt string) (string, error)
 }
 
 func main() {
@@ -58,7 +64,10 @@ func main() {
 		<-ctx.Done()
 		stop()
 	}()
-	code := run(ctx, os.Args[1:], env{getenv: os.Getenv, stdout: os.Stdout, stderr: os.Stderr})
+	code := run(ctx, os.Args[1:], env{
+		getenv: os.Getenv, stdout: os.Stdout, stderr: os.Stderr,
+		stdin: os.Stdin, readPassword: terminalPassword,
+	})
 	stop()
 	os.Exit(code)
 }
@@ -82,6 +91,17 @@ func run(ctx context.Context, args []string, e env) int {
 			_, _ = fmt.Fprintln(e.stderr, "regente:", err)
 			return exitError
 		}
+	case "admin":
+		err := admin(ctx, rest, e)
+		switch {
+		case err == nil, errors.Is(err, flag.ErrHelp):
+			return exitOK
+		case errors.Is(err, errUsage):
+			return exitUsage
+		default:
+			_, _ = fmt.Fprintln(e.stderr, "regente:", err)
+			return exitError
+		}
 	case "version":
 		_, _ = fmt.Fprintln(e.stdout, version())
 		return exitOK
@@ -98,6 +118,71 @@ var errUsage = errors.New("configuração inválida")
 
 // auditVerifyInterval é o intervalo da verificação periódica da cadeia.
 const auditVerifyInterval = 6 * time.Hour
+
+// sessionSweepInterval é o intervalo da limpeza de sessões expiradas.
+const sessionSweepInterval = 30 * time.Minute
+
+// currentUserID adapta auth.IdentityFrom ao formato que o cofre espera, sem
+// que vault importe auth (ADR-001).
+func currentUserID(ctx context.Context) (string, bool) {
+	id, ok := auth.IdentityFrom(ctx)
+	return id.ID, ok
+}
+
+// core são as dependências comuns a serve e admin.
+type core struct {
+	db          *db.DB
+	audit       *audit.Service
+	auth        *auth.Service
+	vaultSealer *vault.Sealer
+	log         *slog.Logger
+}
+
+// openCore abre o banco, valida a chave mestra e deriva as subchaves. A
+// mestra é apagada da memória logo depois da derivação.
+func openCore(ctx context.Context, cfg config.Config, log *slog.Logger) (*core, error) {
+	database, err := db.Open(ctx, db.Options{Path: cfg.DBPath(), Migrations: migrations.FS})
+	if err != nil {
+		return nil, err
+	}
+	c := &core{db: database, log: log}
+	if err := c.init(ctx, cfg); err != nil {
+		c.close()
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *core) init(ctx context.Context, cfg config.Config) error {
+	master, err := keys.Bootstrap(ctx, keyProvider(cfg), c.db)
+	if err != nil {
+		return err
+	}
+	defer clear(master)
+	sub := map[string][]byte{}
+	for _, p := range []string{keys.PurposeAuditHMAC, keys.PurposeVaultAES, keys.PurposeTOTPAES} {
+		if sub[p], err = keys.Derive(master, p); err != nil {
+			return err
+		}
+	}
+	if c.vaultSealer, err = vault.NewSealer(sub[keys.PurposeVaultAES]); err != nil {
+		return err
+	}
+	totpSealer, err := vault.NewSealer(sub[keys.PurposeTOTPAES])
+	if err != nil {
+		return err
+	}
+	c.audit = audit.NewService(audit.NewSQLiteStore(c.db), sub[keys.PurposeAuditHMAC], c.log)
+	authRepo := auth.NewSQLiteRepository(c.db)
+	c.auth = auth.NewService(authRepo, authRepo, totpSealer, c.audit, c.log)
+	return nil
+}
+
+func (c *core) close() {
+	if err := c.db.Close(); err != nil {
+		c.log.Error("fechar banco", "err", err)
+	}
+}
 
 func keyProvider(cfg config.Config) keys.Provider {
 	if cfg.KeySource == config.KeySourceFile {
@@ -124,28 +209,13 @@ func serve(ctx context.Context, args []string, e env) error {
 		log.WarnContext(ctx, "bind fora do loopback habilitado: use apenas atrás do Tailscale", "allowed_hosts", cfg.AllowedHosts)
 	}
 
-	database, err := db.Open(ctx, db.Options{Path: cfg.DBPath(), Migrations: migrations.FS})
+	c, err := openCore(ctx, cfg, log)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := database.Close(); cerr != nil {
-			log.Error("fechar banco", "err", cerr)
-		}
-	}()
+	defer c.close()
 
-	master, err := keys.Bootstrap(ctx, keyProvider(cfg), database)
-	if err != nil {
-		return err
-	}
-	auditKey, err := keys.Derive(master, keys.PurposeAuditHMAC)
-	if err != nil {
-		return err
-	}
-	clear(master) // a mestra só é necessária para derivar subchaves
-
-	auditSvc := audit.NewService(audit.NewSQLiteStore(database), auditKey, log)
-	if err := auditSvc.Record(ctx, auditlog.Entry{Actor: "system", Action: "system.start", Outcome: auditlog.Success,
+	if err := c.audit.Record(ctx, auditlog.Entry{Actor: "system", Action: "system.start", Outcome: auditlog.Success,
 		Details: map[string]string{"version": version(), "key_source": cfg.KeySource}}); err != nil {
 		return err
 	}
@@ -153,14 +223,26 @@ func serve(ctx context.Context, args []string, e env) error {
 		// Contexto próprio: o ctx principal já foi cancelado no encerramento.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := auditSvc.Record(sctx, auditlog.Entry{Actor: "system", Action: "system.stop", Outcome: auditlog.Success}); err != nil {
+		if err := c.audit.Record(sctx, auditlog.Entry{Actor: "system", Action: "system.stop", Outcome: auditlog.Success}); err != nil {
 			log.Error("auditar encerramento", "err", err)
 		}
 	}()
-	go auditSvc.RunVerifier(ctx, auditVerifyInterval)
+	go c.audit.RunVerifier(ctx, auditVerifyInterval)
+	go c.auth.RunJanitor(ctx, sessionSweepInterval)
+
+	vaultSvc := vault.NewService(vault.NewSQLiteRepository(c.db), c.vaultSealer, c.audit)
+	authHTTP := auth.NewHandler(c.auth, log)
 
 	mux := http.NewServeMux()
-	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"db": database.Ping}, log)
+	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"db": c.db.Ping}, log)
+	authHTTP.Register(mux)
+	audit.NewHandler(c.audit, log).Register(mux, authHTTP.ProtectAdmin)
+	vault.NewHandler(vaultSvc, currentUserID, log).Register(mux, authHTTP.Protect)
+
+	// CSRF, camada 1: recusa requisições cross-origin que mudam estado
+	// (Sec-Fetch-Site/Origin). As camadas 2 e 3 são o cookie SameSite=Strict
+	// e o X-CSRF-Token exigido por auth.Protect.
+	csrf := http.NewCrossOriginProtection()
 
 	handler := httpserver.Chain(mux,
 		httpserver.RequestID(),
@@ -168,6 +250,7 @@ func serve(ctx context.Context, args []string, e env) error {
 		httpserver.AccessLog(log),
 		httpserver.SecurityHeaders(),
 		httpserver.AllowedHosts(cfg.AllowedHosts, log),
+		csrf.Handler,
 	)
 	return httpserver.Serve(ctx, httpserver.New(cfg.Addr, handler, log), httpserver.ShutdownTimeout, log, e.ready)
 }
