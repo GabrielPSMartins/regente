@@ -12,10 +12,14 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+	"time"
 
+	"github.com/GabrielPSMartins/regente/internal/audit"
+	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
 	"github.com/GabrielPSMartins/regente/internal/platform/config"
 	"github.com/GabrielPSMartins/regente/internal/platform/db"
 	"github.com/GabrielPSMartins/regente/internal/platform/httpserver"
+	"github.com/GabrielPSMartins/regente/internal/platform/keys"
 	"github.com/GabrielPSMartins/regente/internal/platform/logging"
 	"github.com/GabrielPSMartins/regente/migrations"
 )
@@ -92,6 +96,16 @@ func run(ctx context.Context, args []string, e env) int {
 
 var errUsage = errors.New("configuração inválida")
 
+// auditVerifyInterval é o intervalo da verificação periódica da cadeia.
+const auditVerifyInterval = 6 * time.Hour
+
+func keyProvider(cfg config.Config) keys.Provider {
+	if cfg.KeySource == config.KeySourceFile {
+		return keys.FileProvider{Path: cfg.KeyFile}
+	}
+	return keys.DefaultKeyring()
+}
+
 // serve é o composition root do Hub: monta as dependências na ordem e as
 // encerra na ordem inversa.
 func serve(ctx context.Context, args []string, e env) error {
@@ -119,6 +133,31 @@ func serve(ctx context.Context, args []string, e env) error {
 			log.Error("fechar banco", "err", cerr)
 		}
 	}()
+
+	master, err := keys.Bootstrap(ctx, keyProvider(cfg), database)
+	if err != nil {
+		return err
+	}
+	auditKey, err := keys.Derive(master, keys.PurposeAuditHMAC)
+	if err != nil {
+		return err
+	}
+	clear(master) // a mestra só é necessária para derivar subchaves
+
+	auditSvc := audit.NewService(audit.NewSQLiteStore(database), auditKey, log)
+	if err := auditSvc.Record(ctx, auditlog.Entry{Actor: "system", Action: "system.start", Outcome: auditlog.Success,
+		Details: map[string]string{"version": version(), "key_source": cfg.KeySource}}); err != nil {
+		return err
+	}
+	defer func() {
+		// Contexto próprio: o ctx principal já foi cancelado no encerramento.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := auditSvc.Record(sctx, auditlog.Entry{Actor: "system", Action: "system.stop", Outcome: auditlog.Success}); err != nil {
+			log.Error("auditar encerramento", "err", err)
+		}
+	}()
+	go auditSvc.RunVerifier(ctx, auditVerifyInterval)
 
 	mux := http.NewServeMux()
 	httpserver.RegisterHealth(mux, map[string]httpserver.Check{"db": database.Ping}, log)
