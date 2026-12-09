@@ -78,3 +78,4 @@ Testes que usam o `claude` real ficam atrás da build tag `integration` e **nunc
 - Trabalhe em **passos pequenos** e mostre o resultado de cada um.
 - Antes de rodar qualquer coisa que consuma a assinatura Claude, diga o que vai executar e quantas chamadas estima; prefira prompts curtos e `--model haiku`.
 - Peça uma revisão de segurança do diff antes de PR.
+- Depois de cada merge na `development`, rode o subagente **qa** (`.claude/agents/qa.md`): ele valida a branch numa cópia isolada e aponta documentação desatualizada. Atualize o README (status, progresso, configuração e API) no mesmo PR que muda comportamento.
