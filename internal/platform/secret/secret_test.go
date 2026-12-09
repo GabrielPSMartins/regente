@@ -63,3 +63,14 @@ func TestRevealAndHint(t *testing.T) {
 		t.Fatal("IsZero incorreto")
 	}
 }
+
+func TestLooksSensitive(t *testing.T) {
+	for k, want := range map[string]bool{
+		"password": true, "api_key": true, "GITHUB_TOKEN": true, "totp_code": true, "Cookie": true,
+		"usuario": false, "action": false, "path": false,
+	} {
+		if LooksSensitive(k) != want {
+			t.Errorf("LooksSensitive(%q) = %v", k, !want)
+		}
+	}
+}

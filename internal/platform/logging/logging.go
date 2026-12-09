@@ -8,7 +8,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"regexp"
 
 	"github.com/GabrielPSMartins/regente/internal/platform/secret"
 )
@@ -18,10 +17,6 @@ const (
 	KeyRequestID = "request_id"
 	KeyRunID     = "run_id"
 )
-
-// sensitiveKey casa nomes de atributo que provavelmente carregam segredo.
-// É defesa em profundidade: o mecanismo principal é o tipo secret.Secret.
-var sensitiveKey = regexp.MustCompile(`(?i)(pass(word|wd)?|secret|token|api[_-]?key|authorization|cookie|credential|session[_-]?id|totp|otp)`)
 
 // New cria o logger. format: "json" ou "text".
 func New(w io.Writer, level slog.Leveler, format string) *slog.Logger {
@@ -36,7 +31,7 @@ func New(w io.Writer, level slog.Leveler, format string) *slog.Logger {
 }
 
 func redact(_ []string, a slog.Attr) slog.Attr {
-	if a.Value.Kind() != slog.KindGroup && sensitiveKey.MatchString(a.Key) {
+	if a.Value.Kind() != slog.KindGroup && secret.LooksSensitive(a.Key) {
 		return slog.String(a.Key, secret.Redacted)
 	}
 	return a
