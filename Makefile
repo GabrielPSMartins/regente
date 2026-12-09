@@ -26,8 +26,8 @@ test: ## Testes com race detector (nunca chama o claude real)
 build: ## Compila o binário em bin/
 	CGO_ENABLED=0 $(GO) build -trimpath -o $(BINARY) ./cmd/regente
 
-run: build ## Compila e executa
-	./$(BINARY)
+run: build ## Compila e sobe o Hub (regente serve); flags extras via ARGS="..."
+	./$(BINARY) serve $(ARGS)
 
 vuln: ## Procura vulnerabilidades conhecidas nas dependências e no código
 	govulncheck $(PKGS)

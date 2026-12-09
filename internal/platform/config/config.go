@@ -23,6 +23,7 @@ const (
 	EnvDataDir     = "REGENTE_DATA_DIR"
 	EnvLogLevel    = "REGENTE_LOG_LEVEL"
 	EnvLogFormat   = "REGENTE_LOG_FORMAT"
+	EnvHosts       = "REGENTE_ALLOWED_HOSTS"
 )
 
 // Valores padrão.
@@ -40,6 +41,10 @@ type Config struct {
 	DataDir     string     // diretório de dados (banco); caminho absoluto
 	LogLevel    slog.Level // nível mínimo de log
 	LogFormat   string     // "json" ou "text"
+	// AllowedHosts são os valores aceitos no cabeçalho Host (sem porta).
+	// Protege contra DNS rebinding: um site malicioso que resolva para
+	// 127.0.0.1 não consegue falar com a API. Loopbacks sempre incluídos.
+	AllowedHosts []string
 }
 
 // DBPath é o caminho do arquivo SQLite dentro de DataDir.
@@ -55,6 +60,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 		dataDir:     envOr(getenv, EnvDataDir, defaultDataDir(getenv)),
 		logLevel:    envOr(getenv, EnvLogLevel, DefaultLogLevel),
 		logFormat:   envOr(getenv, EnvLogFormat, DefaultLogFormat),
+		hosts:       envOr(getenv, EnvHosts, ""),
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -64,6 +70,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	fs.StringVar(&raw.dataDir, "data-dir", raw.dataDir, "diretório de dados ("+EnvDataDir+")")
 	fs.StringVar(&raw.logLevel, "log-level", raw.logLevel, "debug|info|warn|error ("+EnvLogLevel+")")
 	fs.StringVar(&raw.logFormat, "log-format", raw.logFormat, "json|text ("+EnvLogFormat+")")
+	fs.StringVar(&raw.hosts, "allowed-hosts", raw.hosts, "hosts extras aceitos no cabeçalho Host, separados por vírgula ("+EnvHosts+")")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -74,7 +81,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 }
 
 type rawConfig struct {
-	addr, allowRemote, dataDir, logLevel, logFormat string
+	addr, allowRemote, dataDir, logLevel, logFormat, hosts string
 }
 
 func (r rawConfig) validate() (Config, error) {
@@ -113,6 +120,12 @@ func (r rawConfig) validate() (Config, error) {
 		errs = append(errs, fmt.Errorf("%s: esperado json ou text", EnvLogFormat))
 	}
 
+	hosts, err := allowedHosts(r.addr, r.hosts)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("%s: %w", EnvHosts, err))
+	}
+	c.AllowedHosts = hosts
+
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
 	}
@@ -133,6 +146,35 @@ func validateAddr(addr string, allowRemote bool) error {
 		return nil
 	}
 	return fmt.Errorf("host %q não é loopback; para expor fora da máquina defina %s=true (só atrás do Tailscale)", host, EnvAllowRemote)
+}
+
+// allowedHosts monta a allowlist do cabeçalho Host: loopbacks, o host do
+// endereço de bind (se não for curinga) e os extras informados.
+func allowedHosts(addr, extra string) ([]string, error) {
+	hosts := []string{"localhost", "127.0.0.1", "::1"}
+	if h, _, err := net.SplitHostPort(addr); err == nil && h != "" && h != "0.0.0.0" && h != "::" {
+		hosts = append(hosts, h)
+	}
+	for _, h := range strings.Split(extra, ",") {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if h == "" {
+			continue
+		}
+		if strings.ContainsAny(h, " /:@*") && net.ParseIP(h) == nil {
+			return nil, fmt.Errorf("host inválido %q (sem porta, esquema ou curinga)", h)
+		}
+		hosts = append(hosts, h)
+	}
+	seen := map[string]bool{}
+	out := hosts[:0]
+	for _, h := range hosts {
+		h = strings.ToLower(h)
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out, nil
 }
 
 func isLoopback(host string) bool {
