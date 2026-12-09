@@ -65,8 +65,8 @@ func setup(t *testing.T, exec runtime.AgentExecutor, maxPerUser int) *fixture {
 		"a3": {ID: "a3", Owner: "gabriel", Model: "haiku", MaxTurns: 5, MaxDuration: 100 * time.Millisecond},
 	}
 	f := &fixture{bus: eventbus.New[runtime.Event](1024), audit: &recorder{}, root: filepath.Join(t.TempDir(), "ws")}
-	f.svc = runtime.NewService(runtime.Config{RunnerUser: "gabriel", MaxConcurrentPerUser: maxPerUser, WorkspaceRoot: f.root},
-		ags, exec, f.bus, f.audit, slog.New(slog.DiscardHandler))
+	f.svc = runtime.NewService(runtime.Config{MaxConcurrentPerUser: maxPerUser, WorkspaceRoot: f.root},
+		ags, runtime.LocalRunner{UserID: "gabriel", Executor: exec}, f.bus, f.audit, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = f.svc.Close(context.Background()) })
 	return f
 }
@@ -160,10 +160,10 @@ func TestOwnershipAndRunnerRule(t *testing.T) {
 
 func TestRunnerDisabledWhenUnset(t *testing.T) {
 	svc := runtime.NewService(runtime.Config{WorkspaceRoot: t.TempDir()},
-		agentsStub{"a1": {ID: "a1", Owner: "gabriel", MaxDuration: time.Minute}}, fake.Executor{},
+		agentsStub{"a1": {ID: "a1", Owner: "gabriel", MaxDuration: time.Minute}}, runtime.LocalRunner{Executor: fake.Executor{}},
 		eventbus.New[runtime.Event](8), &recorder{}, slog.New(slog.DiscardHandler))
 	if _, err := svc.Start(context.Background(), runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "x"}); !errors.Is(err, runtime.ErrNoRunner) {
-		t.Fatalf("sem RunnerUser deveria negar: %v", err)
+		t.Fatalf("sem usuário no LocalRunner deveria negar: %v", err)
 	}
 }
 

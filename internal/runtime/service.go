@@ -33,9 +33,6 @@ const MaxPromptSize = 100 << 10
 
 // Config são os limites do runtime.
 type Config struct {
-	// RunnerUser é o id do único usuário cujos agentes este Hub executa
-	// (ADR-014). Vazio desliga a execução.
-	RunnerUser string
 	// MaxConcurrentPerUser limita execuções simultâneas por pessoa (protege
 	// também o limite da assinatura).
 	MaxConcurrentPerUser int
@@ -63,6 +60,7 @@ type Run struct {
 	StartedAt time.Time
 
 	topic  string
+	exec   AgentExecutor
 	cancel context.CancelFunc
 	done   chan struct{}
 	result RunFinished
@@ -76,13 +74,13 @@ func (r *Run) Result() RunFinished { <-r.done; return r.result }
 
 // Service controla o ciclo de vida das execuções.
 type Service struct {
-	cfg    Config
-	agents AgentSource
-	exec   AgentExecutor
-	pub    Publisher
-	audit  auditlog.Logger
-	log    *slog.Logger
-	now    func() time.Time
+	cfg     Config
+	agents  AgentSource
+	runners RunnerRegistry
+	pub     Publisher
+	audit   auditlog.Logger
+	log     *slog.Logger
+	now     func() time.Time
 
 	wg       sync.WaitGroup
 	mu       sync.Mutex
@@ -92,12 +90,12 @@ type Service struct {
 }
 
 // NewService cria o serviço.
-func NewService(cfg Config, agents AgentSource, exec AgentExecutor, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
+func NewService(cfg Config, agents AgentSource, runners RunnerRegistry, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
 	if cfg.MaxConcurrentPerUser <= 0 {
 		cfg.MaxConcurrentPerUser = 2
 	}
 	return &Service{
-		cfg: cfg, agents: agents, exec: exec, pub: pub, audit: audit, log: log, now: time.Now,
+		cfg: cfg, agents: agents, runners: runners, pub: pub, audit: audit, log: log, now: time.Now,
 		runs: map[string]*Run{}, perUser: map[string]int{},
 	}
 }
@@ -117,7 +115,7 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*Run, error) {
 	}
 	if err := s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + req.UserID, Action: "run.start", Target: target,
 		Outcome: auditlog.Success, Details: map[string]string{
-			"run_id": run.ID, "executor": s.exec.Name(), "model": spec.Model, "resume": strconv.FormatBool(spec.ResumeSessionID != ""),
+			"run_id": run.ID, "executor": run.exec.Name(), "model": spec.Model, "resume": strconv.FormatBool(spec.ResumeSessionID != ""),
 		}}); err != nil {
 		s.release(run) // sem auditoria, não executa
 		s.wg.Done()
@@ -151,8 +149,9 @@ func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec,
 		return nil, RunSpec{}, 0, ErrForbidden
 	}
 	// Regra 1 do projeto: só executa com a assinatura de quem é dono do agente.
-	if s.cfg.RunnerUser == "" || a.Owner != s.cfg.RunnerUser {
-		return nil, RunSpec{}, 0, ErrNoRunner
+	exec, err := s.runners.RunnerFor(ctx, a.Owner)
+	if err != nil {
+		return nil, RunSpec{}, 0, err
 	}
 	ws := filepath.Join(s.cfg.WorkspaceRoot, a.ID)
 	if err := os.MkdirAll(ws, 0o700); err != nil {
@@ -167,7 +166,7 @@ func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec,
 	case s.perUser[req.UserID] >= s.cfg.MaxConcurrentPerUser:
 		return nil, RunSpec{}, 0, ErrTooManyRuns
 	}
-	run := &Run{ID: newRunID(), AgentID: a.ID, UserID: req.UserID, StartedAt: s.now().UTC(), topic: req.Topic, done: make(chan struct{})}
+	run := &Run{ID: newRunID(), AgentID: a.ID, UserID: req.UserID, StartedAt: s.now().UTC(), topic: req.Topic, exec: exec, done: make(chan struct{})}
 	s.runs[run.ID] = run
 	s.perUser[req.UserID]++
 	s.wg.Add(1) // reservado aqui, sob o lock que confere stopping: Close sempre espera por esta execução
@@ -193,7 +192,7 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 		s.publish(run, ev)
 	}
 
-	res := s.runExecutor(ctx, spec, emit)
+	res := s.runExecutor(ctx, run.exec, spec, emit)
 	if res.Status == StatusCancelled && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.Status = StatusTimeout
 	}
@@ -231,14 +230,14 @@ func (s *Service) publish(run *Run, ev Event) {
 
 // runExecutor isola panics do adapter: uma execução com defeito vira
 // StatusFailed e não derruba o Hub.
-func (s *Service) runExecutor(ctx context.Context, spec RunSpec, emit Emit) (res RunFinished) {
+func (s *Service) runExecutor(ctx context.Context, exec AgentExecutor, spec RunSpec, emit Emit) (res RunFinished) {
 	defer func() {
 		if p := recover(); p != nil {
 			s.log.Error("panic no executor", "run_id", spec.RunID, "panic", fmt.Sprint(p))
 			res = RunFinished{Status: StatusFailed, Error: "erro interno do executor"}
 		}
 	}()
-	return s.exec.Execute(ctx, spec, emit)
+	return exec.Execute(ctx, spec, emit)
 }
 
 func (s *Service) release(run *Run) {
