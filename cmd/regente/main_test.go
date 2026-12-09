@@ -68,7 +68,10 @@ func TestRunCommands(t *testing.T) {
 // health checks e simula um SIGTERM.
 func TestServeEndToEnd(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "dados")
-	e, _, errb := testEnv(map[string]string{"REGENTE_DATA_DIR": dataDir, "REGENTE_ADDR": freeAddr(t)})
+	keyFile := filepath.Join(t.TempDir(), "cfg", "master.key")
+	vars := map[string]string{"REGENTE_DATA_DIR": dataDir, "REGENTE_ADDR": freeAddr(t),
+		"REGENTE_KEY_SOURCE": "file", "REGENTE_KEY_FILE": keyFile}
+	e, _, errb := testEnv(vars)
 	addrc := make(chan net.Addr, 1)
 	e.ready = func(a net.Addr) { addrc <- a }
 
@@ -104,10 +107,22 @@ func TestServeEndToEnd(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("serve não encerrou")
 	}
-	for _, want := range []string{"iniciando regente", "servidor HTTP encerrado"} {
+	for _, want := range []string{"iniciando regente", "servidor HTTP encerrado", "cadeia de auditoria verificada"} {
 		if !strings.Contains(errb.String(), want) {
 			t.Errorf("log sem %q", want)
 		}
+	}
+	if _, err := os.Stat(keyFile); err != nil {
+		t.Fatalf("chave mestra não criada: %v", err)
+	}
+
+	// Trocar a chave deve impedir o boot (impressão digital não confere).
+	if err := os.Remove(keyFile); err != nil {
+		t.Fatal(err)
+	}
+	e2, _, errb2 := testEnv(vars)
+	if code := run(context.Background(), []string{"serve"}, e2); code != exitError || !strings.Contains(errb2.String(), "restaure o backup") {
+		t.Fatalf("boot sem a chave original deveria falhar: código %d, %s", code, errb2)
 	}
 }
 

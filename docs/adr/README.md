@@ -12,6 +12,9 @@ Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é e
 | [004](ADR-004-sqlite-sqlc-goose.md) | SQLite (WAL) + sqlc + goose | Proposta |
 | [009](ADR-009-maestro.md) | Maestro: papel, ferramentas e plano aprovado | Proposta |
 | [010](ADR-010-config-cli-eventbus.md) | Config env+flags, subcomandos com `flag`, assinante lento no bus | Aceita (Gabriel) |
+| [011](ADR-011-autenticacao.md) | Autenticação: argon2id, TOTP próprio, sessões, CSRF | Aceita (Gabriel) |
+| [012](ADR-012-auditoria-hmac.md) | Auditoria append-only com cadeia HMAC-SHA256 | Aceita (Gabriel) |
+| [013](ADR-013-cofre-e-chave-mestra.md) | Cofre AES-256-GCM e chave mestra (keyring ou arquivo) | Aceita (Gabriel) |
 
 ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
 

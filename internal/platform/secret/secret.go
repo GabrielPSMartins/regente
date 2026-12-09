@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 )
 
 // Redacted é o texto exibido no lugar de qualquer segredo.
@@ -54,3 +55,11 @@ func (s Secret) MarshalJSON() ([]byte, error) { return []byte(`"` + Redacted + `
 
 // MarshalText implementa encoding.TextMarshaler.
 func (s Secret) MarshalText() ([]byte, error) { return []byte(Redacted), nil }
+
+// sensitiveKey casa nomes de campo que provavelmente carregam segredo.
+var sensitiveKey = regexp.MustCompile(`(?i)(pass(word|wd)?|secret|token|api[_-]?key|authorization|cookie|credential|session[_-]?id|totp|otp|private[_-]?key)`)
+
+// LooksSensitive informa se um nome de campo (chave de log, de auditoria,
+// de JSON) sugere conteúdo sensível. É defesa em profundidade: o mecanismo
+// principal é o tipo Secret.
+func LooksSensitive(key string) bool { return sensitiveKey.MatchString(key) }
