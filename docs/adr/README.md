@@ -18,6 +18,7 @@ Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é e
 | [014](ADR-014-runtime-claudecli.md) | Runtime: runner local do dono, chat sem ferramentas, processo isolado | Aceita (Gabriel) |
 | [015](ADR-015-streaming-websocket.md) | Streaming via WebSocket (`coder/websocket`) | Aceita (Gabriel) |
 | [016](ADR-016-persistencia-de-execucoes.md) | Persistir mensagens e resumo do run, não os deltas | Aceita (Gabriel) |
+| [017](ADR-017-multiusuario-e-convites.md) | Multiusuário: convite como próximo passo, login completo no futuro | Aceita como direção (Gabriel) |
 
 ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
 
