@@ -43,7 +43,7 @@ Também haverá o **Maestro**: um agente coordenador. Você descreve o que quer 
 | 0 | Fundamentos, ADRs, modelo de ameaças, spike do `claude -p` | ✅ |
 | 1 | Esqueleto: config, logs com redação, SQLite + migrações, HTTP seguro, event bus | ✅ |
 | 2 | Login (argon2id + TOTP), sessões, CSRF, auditoria HMAC, cofre AES-256-GCM | ✅ |
-| 3 | Runtime de agentes: cadastro ✅, executor `claude -p`, conversas, WebSocket, uso | 🚧 |
+| 3 | Runtime de agentes: cadastro ✅, serviço de execuções ✅, executor `claude -p` ✅, conversas, WebSocket, uso | 🚧 |
 | 4 | Política (allow/ask/deny) e aprovações | — |
 | 5 | Interface web | — |
 | 6 | MCP (cliente e servidor) · 6.5 Maestro | — |
