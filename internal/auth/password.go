@@ -51,15 +51,15 @@ func hashPassword(pw string, p argonParams) string {
 }
 
 // verifyPassword compara em tempo constante. needsRehash indica que o hash
-// usa parâmetros mais fracos que os atuais.
-func verifyPassword(pw, encoded string) (ok, needsRehash bool, err error) {
+// usa parâmetros mais fracos que target (o perfil atual).
+func verifyPassword(pw, encoded string, target argonParams) (ok, needsRehash bool, err error) {
 	p, salt, key, err := parsePHC(encoded)
 	if err != nil {
 		return false, false, err
 	}
 	got := argon2.IDKey([]byte(pw), salt, p.Time, p.Memory, p.Threads, uint32(len(key))) //nolint:gosec // G115: len(key) é pequeno, validado no parse
 	ok = subtle.ConstantTimeCompare(got, key) == 1
-	needsRehash = p.Memory < defaultArgon.Memory || p.Time < defaultArgon.Time || p.Threads < defaultArgon.Threads
+	needsRehash = p.Memory < target.Memory || p.Time < target.Time || p.Threads < target.Threads
 	return ok, needsRehash, nil
 }
 

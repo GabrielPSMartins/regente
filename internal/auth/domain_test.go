@@ -83,16 +83,16 @@ func TestPasswordHashing(t *testing.T) {
 	if h == hashPassword("senha muito boa", p) {
 		t.Fatal("salt não é aleatório")
 	}
-	ok, rehash, err := verifyPassword("senha muito boa", h)
+	ok, rehash, err := verifyPassword("senha muito boa", h, defaultArgon)
 	if err != nil || !ok || !rehash {
 		t.Fatalf("verify: ok=%v rehash=%v err=%v", ok, rehash, err)
 	}
-	if ok, _, _ := verifyPassword("senha muito boA", h); ok {
+	if ok, _, _ := verifyPassword("senha muito boA", h, p); ok {
 		t.Fatal("senha errada aceita")
 	}
 	for _, bad := range []string{"", "$argon2i$v=19$m=8192,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA",
 		"$argon2id$v=19$m=99999999,t=1,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA", "$argon2id$v=19$m=8192,t=1,p=1$!!$!!"} {
-		if _, _, err := verifyPassword("x", bad); err == nil {
+		if _, _, err := verifyPassword("x", bad, p); err == nil {
 			t.Errorf("hash inválido aceito: %q", bad)
 		}
 	}

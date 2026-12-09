@@ -26,6 +26,7 @@ const Size = 32
 const (
 	PurposeAuditHMAC = "regente audit hmac v1"
 	PurposeVaultAES  = "regente vault aes v1"
+	PurposeTOTPAES   = "regente auth totp aes v1"
 	purposeKeyID     = "regente key-id v1"
 )
 
