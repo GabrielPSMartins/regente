@@ -3,7 +3,7 @@
 > Orquestrador de agentes Claude, escrito em Go, para uso pessoal de duas pessoas.
 > "Regente" é nome provisório: quem rege conduz a orquestra.
 
-**Status:** Fase 0 (fundamentos e prova de conceito). Ainda não há aplicação utilizável.
+**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos e o cadastro de agentes, tudo pela API. Ainda não é possível conversar com os agentes, e não há interface web.
 
 ---
 
@@ -33,16 +33,84 @@ Também haverá o **Maestro**: um agente coordenador. Você descreve o que quer 
 
 1. **Cada pessoa usa a própria assinatura Claude, na própria máquina.** O Regente executa o CLI oficial `claude` já logado. Ele **nunca** lê, copia nem armazena tokens ou credenciais, e **nunca** roda o pedido de uma pessoa com a assinatura de outra. Isso segue as regras da Anthropic (ver [ADR-002](docs/adr/ADR-002-assinatura-via-cli-hub-runner.md)).
 2. **Negado por padrão.** Um agente só faz o que a política dele permite; ações sensíveis pedem aprovação humana.
-3. **Tudo auditado.** Login, mudança de política, execução, chamada de ferramenta e decisão de aprovação viram eventos num log com hash encadeado.
+3. **Tudo auditado.** Login, cadastro, acesso a segredos e mudanças em agentes viram eventos num log append-only, encadeado com HMAC-SHA256 ([ADR-012](docs/adr/ADR-012-auditoria-hmac.md)).
 4. **Simples de operar.** Um binário único, banco SQLite, acesso local ou via Tailscale. Sem nuvem, sem cadastro público.
+
+## Progresso
+
+| Fase | Conteúdo | Situação |
+|---|---|---|
+| 0 | Fundamentos, ADRs, modelo de ameaças, spike do `claude -p` | ✅ |
+| 1 | Esqueleto: config, logs com redação, SQLite + migrações, HTTP seguro, event bus | ✅ |
+| 2 | Login (argon2id + TOTP), sessões, CSRF, auditoria HMAC, cofre AES-256-GCM | ✅ |
+| 3 | Runtime de agentes: cadastro ✅, executor `claude -p`, conversas, WebSocket, uso | 🚧 |
+| 4 | Política (allow/ask/deny) e aprovações | — |
+| 5 | Interface web | — |
+| 6 | MCP (cliente e servidor) · 6.5 Maestro | — |
+| 7–10 | Skills, workflows, multiplayer (Hub + Runner), hardening | — |
+
+## Como rodar
+
+Requisitos: Go (versão em `go.mod`) e `make`. O Claude Code (`claude`) logado na sua conta só é necessário para os spikes e os testes de integração; o CI nunca usa a assinatura de ninguém.
+
+```sh
+make tools   # instala golangci-lint e govulncheck nas versões fixadas
+make check   # lint + testes + govulncheck + build (o mesmo que o CI)
+make build   # gera bin/regente
+```
+
+**1. Crie seu usuário** (só pelo terminal; não existe cadastro pela web):
+
+```sh
+./bin/regente admin create-user -username gabriel -role admin
+```
+
+A senha é digitada sem eco. Um QR aparece no terminal: escaneie com o app autenticador (Aegis, 2FAS, Google Authenticator...) e digite o código para confirmar.
+
+**2. Suba o servidor:**
+
+```sh
+./bin/regente serve          # ou: make run
+```
+
+Na primeira execução, a chave mestra é criada no chaveiro do sistema (keyring). Sem keyring, use `REGENTE_KEY_SOURCE=file`. **Guarde um backup da chave:** sem ela, o banco não abre e os segredos não podem ser decifrados.
+
+### Configuração
+
+Flags têm precedência sobre variáveis de ambiente (`regente serve -h` lista todas).
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `REGENTE_ADDR` | `127.0.0.1:8080` | endereço do HTTP |
+| `REGENTE_ALLOW_REMOTE` | `false` | permite bind fora do loopback (use só atrás do Tailscale) |
+| `REGENTE_ALLOWED_HOSTS` | — | hosts extras aceitos no cabeçalho `Host` (proteção contra DNS rebinding) |
+| `REGENTE_DATA_DIR` | `~/.local/share/regente` | banco e dados |
+| `REGENTE_KEY_SOURCE` | `keyring` | origem da chave mestra: `keyring` ou `file` |
+| `REGENTE_KEY_FILE` | `~/.config/regente/master.key` | arquivo da chave quando `file` (fora do `DATA_DIR`) |
+| `REGENTE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `REGENTE_LOG_FORMAT` | `json` | `json` ou `text` |
+
+### API atual
+
+Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que alteram dados exigem também o cabeçalho `X-CSRF-Token` (devolvido no login e em `/api/auth/me`).
+
+| Rota | O que faz |
+|---|---|
+| `GET /healthz`, `GET /readyz` | saúde do processo e do banco |
+| `POST /api/auth/login` | `{username, password, totp}` → cookie de sessão + `csrf_token` |
+| 🔒 `POST /api/auth/logout` · `GET /api/auth/me` | encerra a sessão · quem sou eu |
+| 🔒 `GET/POST /api/agents` · `GET/PUT/DELETE /api/agents/{id}` | cadastro dos seus agentes |
+| 🔒 `GET/POST /api/secrets` · `PUT/DELETE /api/secrets/{id}` | cofre; **nenhuma rota devolve o valor** de um segredo |
+| 🔒 admin `GET /api/audit?after=&limit=` · `GET /api/audit/verify` | auditoria paginada · verificação da cadeia |
 
 ## Stack
 
 | Parte | Escolha |
 |---|---|
 | Backend | Go (monólito modular, arquitetura hexagonal) |
-| Banco | SQLite (WAL) + sqlc + goose |
+| Banco | SQLite (WAL, driver puro Go) + goose |
 | Execução de agentes | CLI oficial `claude -p` com saída `stream-json` |
+| Streaming | WebSocket (`coder/websocket`) |
 | Integrações | MCP (o Regente é cliente **e** servidor MCP) |
 | Frontend (previsto) | React + Vite + TypeScript + Tailwind, embutido no binário |
 
@@ -50,48 +118,22 @@ Também haverá o **Maestro**: um agente coordenador. Você descreve o que quer 
 
 | Caminho | O que tem |
 |---|---|
-| `cmd/regente/` | ponto de entrada: monta todas as dependências |
-| `internal/` | um módulo por pasta (`agents`, `runtime`, `policy`, `approvals`, `audit`, `vault`, `mcp`...) |
+| `cmd/regente/` | ponto de entrada (`serve`, `admin`, `version`): monta todas as dependências |
+| `internal/` | um módulo por pasta (`auth`, `audit`, `vault`, `agents`, `runtime`, `policy`...) |
+| `internal/platform/` | infraestrutura compartilhada (config, logs, banco, HTTP, chaves) |
+| `migrations/` | migrações do banco |
 | `spikes/` | código descartável de prova de conceito |
 | `testdata/` | saídas reais do CLI usadas como referência nos testes |
 | `docs/adr/` | decisões de arquitetura (ADRs) |
 | `docs/threat-model.md` | modelo de ameaças |
 | `docs/spikes/` | relatórios das provas de conceito |
+| `.claude/agents/qa.md` | subagente de QA que valida a `development` |
 | `CLAUDE.md` | regras para quem desenvolve com o Claude Code |
-
-## Como rodar (desenvolvimento)
-
-Requisitos: Go (versão em `go.mod`), `make`. O Claude Code (`claude`) logado na sua conta só é necessário para os spikes e testes de integração.
-
-```sh
-make tools   # instala golangci-lint e govulncheck nas versões fixadas
-make check   # lint + testes + govulncheck + build (o mesmo que o CI)
-make run     # compila e executa (hoje é só um esqueleto)
-```
-
-O CI **nunca** usa a assinatura Claude de ninguém: testes com o `claude` real rodam só localmente.
 
 ## Fluxo de trabalho
 
 - `main`: versão estável.
-- `development`: integração. Toda branch nova (`feat/...`, `docs/...`, `spike/...`) sai da `development` e volta para ela por PR. A `development` vai para a `main` ao fechar cada fase.
+- `development`: integração. Toda branch nova (`feat/...`, `docs/...`, `spike/...`) sai da `development` e volta para ela por PR. A `development` vai para a `main` quando houver algo funcional.
+- Depois de cada merge na `development`, o subagente **QA** (`.claude/agents/qa.md`) valida a branch numa cópia isolada: o mesmo que o CI, um smoke test do binário e a checagem de que a documentação acompanhou o código. No Claude Code: *"use o agente qa para validar a development"*.
 - Commits no padrão [Conventional Commits](https://www.conventionalcommits.org/).
 - Decisões estruturais viram ADR antes do código.
-
-## Roadmap
-
-| Fase | Entrega |
-|---|---|
-| 0 | fundamentos, ADRs e prova de conceito do CLI ✅ |
-| 1 | esqueleto do backend (config, log, banco, HTTP, event bus) |
-| 2 | login com senha + TOTP, auditoria e cofre de segredos |
-| 3 | runtime de agentes (conversa com streaming, retomar, cancelar) |
-| 4 | política de permissões e caixa de aprovações |
-| 5 | interface web |
-| 6 | MCP (cliente e servidor) |
-| 6.5 | Maestro |
-| 7–10 | skills, workflows em grafo, multiplayer e hardening |
-
-## Aviso
-
-Projeto pessoal, não afiliado à Anthropic. "Claude" e "Claude Code" são marcas da Anthropic; o Regente apenas executa o Claude Code oficial, sem modificá-lo.
