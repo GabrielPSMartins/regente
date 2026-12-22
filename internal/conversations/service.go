@@ -64,7 +64,11 @@ func (s *Service) record(ctx context.Context, userID, action, target string, err
 	// A ação já aconteceu: audita mesmo que o cliente tenha desconectado.
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
-	return errors.Join(err, s.audit.Record(actx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details}))
+	aerr := s.audit.Record(actx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details})
+	if aerr != nil { // a resposta HTTP só mostra o erro de domínio; a falha da auditoria não pode sumir
+		s.log.ErrorContext(ctx, "auditar conversa", "action", action, "err", aerr)
+	}
+	return errors.Join(err, aerr)
 }
 
 // Create abre uma conversa com um agente do usuário.

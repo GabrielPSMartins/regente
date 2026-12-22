@@ -15,6 +15,13 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 - Aprovação da [ADR-018](adr/ADR-018-uso-e-orcamento.md) (uso e orçamento), hoje como Proposta.
 - Teste manual com o `claude` real pelo servidor (consome assinatura: pedir antes).
 
+## Situação das branches
+
+| Branch | Validação | PR |
+|---|---|---|
+| `feat/fase-3-conversations` (83461dd) | aprovada em testes, segurança e desempenho | a abrir para `development` |
+| `feat/fase-3-budget` (sai da anterior) | em validação | depois da anterior |
+
 ## Próximas fases
 
 4. Política (allow/ask/deny) e aprovações · 5. Interface web · 6. MCP e Maestro · 7 a 10. Skills, workflows, multiplayer, hardening.
@@ -25,3 +32,4 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 - Sem política ainda, o executor real recusa qualquer ferramenta que precise de permissão (fail-closed).
 - WebSocket: uma rajada de mais de ~256 eventos sem pausa pode desconectar um cliente saudável (o ritmo real do modelo fica bem abaixo). Se aparecer, agrupar os deltas.
 - `GET /api/conversations/{id}` limita o número de mensagens (500), não o tamanho: conversas com mensagens enormes geram respostas grandes. A UI deve paginar com `limit`.
+- Apagar um agente no mesmo instante em que uma mensagem é enviada a ele pode responder 500 no envio (a execução é cancelada). Resolver reservando o agente durante a exclusão.
