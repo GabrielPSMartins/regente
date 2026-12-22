@@ -3,7 +3,7 @@
 > Orquestrador de agentes Claude, escrito em Go, para uso pessoal de duas pessoas.
 > "Regente" é nome provisório: quem rege conduz a orquestra.
 
-**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos e o cadastro de agentes, tudo pela API. Ainda não é possível conversar com os agentes, e não há interface web.
+**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos, o cadastro de agentes e as conversas com streaming por WebSocket, tudo pela API. Ainda não há limites de uso, aprovações nem interface web. Detalhes em [`docs/estado.md`](docs/estado.md).
 
 ---
 
@@ -43,7 +43,7 @@ Também haverá o **Maestro**: um agente coordenador. Você descreve o que quer 
 | 0 | Fundamentos, ADRs, modelo de ameaças, spike do `claude -p` | ✅ |
 | 1 | Esqueleto: config, logs com redação, SQLite + migrações, HTTP seguro, event bus | ✅ |
 | 2 | Login (argon2id + TOTP), sessões, CSRF, auditoria HMAC, cofre AES-256-GCM | ✅ |
-| 3 | Runtime de agentes: cadastro ✅, serviço de execuções ✅, executor `claude -p` ✅, conversas, WebSocket, uso | 🚧 |
+| 3 | Runtime de agentes: cadastro ✅, serviço de execuções ✅, executor `claude -p` ✅, conversas ✅, WebSocket ✅, uso (budget) | 🚧 |
 | 4 | Política (allow/ask/deny) e aprovações | — |
 | 5 | Interface web | — |
 | 6 | MCP (cliente e servidor) · 6.5 Maestro | — |
@@ -75,6 +75,15 @@ A senha é digitada sem eco. Um QR aparece no terminal: escaneie com o app auten
 
 Na primeira execução, a chave mestra é criada no chaveiro do sistema (keyring). Sem keyring, use `REGENTE_KEY_SOURCE=file`: o arquivo é criado automaticamente com permissão 0600 e contém 32 bytes em base64 (se for criá-lo à mão, use `head -c 32 /dev/urandom | base64`). **Guarde um backup da chave:** sem ela, o banco não abre e os segredos não podem ser decifrados.
 
+**3. (Opcional) Habilite a execução de agentes** desta máquina:
+
+```sh
+REGENTE_RUNNER_USER=gabriel ./bin/regente serve                          # executor fake: responde "eco: ...", não consome nada
+REGENTE_RUNNER_USER=gabriel REGENTE_EXECUTOR=claude ./bin/regente serve  # claude real: consome a assinatura logada nesta máquina
+```
+
+Só os agentes desse usuário rodam aqui; a conta logada no `claude` precisa ser a dele.
+
 ### Configuração
 
 Flags têm precedência sobre variáveis de ambiente (`regente serve -h` lista todas).
@@ -87,6 +96,10 @@ Flags têm precedência sobre variáveis de ambiente (`regente serve -h` lista t
 | `REGENTE_DATA_DIR` | `~/.local/share/regente` | banco e dados |
 | `REGENTE_KEY_SOURCE` | `keyring` | origem da chave mestra: `keyring` ou `file` |
 | `REGENTE_KEY_FILE` | `~/.config/regente/master.key` | arquivo da chave quando `file` (fora do `DATA_DIR`) |
+| `REGENTE_RUNNER_USER` | — | usuário cujos agentes esta máquina executa; vazio = ninguém executa |
+| `REGENTE_EXECUTOR` | `fake` | `fake` (sem custo) ou `claude` (CLI real) |
+| `REGENTE_CLAUDE_BIN` | — | caminho absoluto do `claude`; vazio procura no `PATH` |
+| `REGENTE_MAX_RUNS_PER_USER` | `2` | execuções simultâneas por pessoa (1 a 10) |
 | `REGENTE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `REGENTE_LOG_FORMAT` | `json` | `json` ou `text` |
 
@@ -100,8 +113,20 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | `POST /api/auth/login` | `{username, password, totp}` → cookie de sessão + `csrf_token` |
 | 🔒 `POST /api/auth/logout` · `GET /api/auth/me` | encerra a sessão · quem sou eu |
 | 🔒 `GET/POST /api/agents` · `GET/PUT/DELETE /api/agents/{id}` | cadastro dos seus agentes |
+| 🔒 `GET/POST /api/conversations` · `GET/DELETE /api/conversations/{id}?after=&limit=` | suas conversas · mensagens paginadas |
+| 🔒 `POST /api/conversations/{id}/messages` | `{content}` → 202 com `run_id`; a resposta chega pelo `/ws` |
+| 🔒 `POST /api/conversations/{id}/cancel` | interrompe a resposta; o texto parcial fica gravado |
+| 🔒 `GET /ws` | WebSocket: eventos das conversas assinadas |
 | 🔒 `GET/POST /api/secrets` · `PUT/DELETE /api/secrets/{id}` | cofre; **nenhuma rota devolve o valor** de um segredo |
 | 🔒 admin `GET /api/audit?after=&limit=` · `GET /api/audit/verify` | auditoria paginada · verificação da cadeia |
+
+#### WebSocket
+
+O cliente envia `{"type":"subscribe","conversation_id":"..."}` (ou `unsubscribe`) e recebe `{"type":"event","conversation_id":"...","event":{...}}`. O campo `event.kind` é `run_started`, `text_delta`, `tool_call_started`, `tool_call_finished`, `permission_denied`, `rate_limit` ou `run_finished`.
+
+- Assine **antes** de enviar a mensagem, para não perder os primeiros eventos.
+- A resposta é gravada logo **depois** do `run_finished`; a conversa está livre quando `active_run_id` some do `GET`. Enviar antes disso responde 409.
+- `Origin` diferente do `Host` é recusado. Logout, expiração da sessão ou usuário desativado fecham a conexão em até 15 s. Cliente lento também é desconectado: reconecte e recarregue a conversa.
 
 ## Stack
 
@@ -126,6 +151,7 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | `testdata/` | saídas reais do CLI usadas como referência nos testes |
 | `docs/adr/` | decisões de arquitetura (ADRs) |
 | `docs/threat-model.md` | modelo de ameaças |
+| `docs/estado.md` | onde o projeto está e o que vem a seguir |
 | `docs/spikes/` | relatórios das provas de conceito |
 | `.claude/agents/qa.md` | subagente de QA que valida a `development` |
 | `CLAUDE.md` | regras para quem desenvolve com o Claude Code |
