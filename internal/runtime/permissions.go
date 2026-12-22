@@ -32,6 +32,7 @@ type Verdict struct {
 	Decision      string
 	Reason        string
 	RuleID        string
+	Target        string          // o que foi avaliado; se mudar durante a espera, a ação é negada
 	Input         json.RawMessage // entrada a executar no lugar da original
 	RememberScope *string         // escopo da regra que evitaria perguntar de novo
 }
@@ -128,7 +129,8 @@ func (s *Service) authorize(ctx context.Context, spec RunSpec, tool string, inpu
 	// Durante a espera, uma regra nova pode ter negado a ação ou um link
 	// simbólico pode ter mudado de destino: vale o que a pessoa viu.
 	again, err := s.perms.Policy.Check(ctx, spec.AgentID, tool, v.Input)
-	if err != nil || (again.Decision != VerdictAllow && again.Decision != VerdictAsk) || !bytes.Equal(again.Input, v.Input) {
+	if err != nil || (again.Decision != VerdictAllow && again.Decision != VerdictAsk) ||
+		again.Target != v.Target || !bytes.Equal(again.Input, v.Input) {
 		return Permission{Reason: "a política ou o caminho mudou durante a espera"}, d
 	}
 	return Permission{Allow: true, Input: v.Input, Reason: reason}, d

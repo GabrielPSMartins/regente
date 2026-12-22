@@ -22,7 +22,7 @@ Opção 1.
 - **Uma decisão por chamada**, no `runtime`: política → pessoa, se for o caso → política de novo → auditoria (`tool.authorize`). Qualquer erro nega.
 - **Roda o que foi avaliado:** o caminho volta ao CLI absoluto e com os links resolvidos. Se ele mudar durante a espera, a ação é negada.
 - **Socket por execução**, em diretório 0700, com token aleatório. O token vai no `mcp-config` (0600), nunca na linha de comando. Tudo é apagado no fim.
-- **`safe.bareRepository=explicit`** no ambiente do processo, para o git não executar configuração plantada no workspace.
+- **Ninguém escreve um arquivo `HEAD`.** Uma pasta com `HEAD`, `config`, `objects` e `refs` já é um repositório, e um simples `git status` executaria o que o `config` mandar. A política nega; `safe.bareRepository=explicit` fica como segunda camada, porque o git 2.34 a ignora.
 - O executor `fake` percorre o mesmo caminho com `/tool Bash {"command":"ls"}`.
 
 ## Consequências
@@ -30,4 +30,6 @@ Opção 1.
 - (+) O Runner remoto (Fase 9) só precisa levar a mesma pergunta pela rede.
 - (−) Um comando aprovado roda com o usuário do sistema: ele pode ler o que essa pessoa lê, inclusive o banco do Regente e o login do CLI. Aprovar Bash é confiar no comando. O isolamento real vem com o container (Fase 10).
 - (−) Um `cd` aprovado muda onde o próximo comando roda. A regra de comando não vê o diretório.
-- (−) A regra de domínio do WebFetch vale para a URL pedida; redirecionamentos não foram verificados.
+- (−) A regra de domínio do WebFetch vale para a URL pedida. A documentação do CLI diz que ele não segue redirecionamento para outro host, exceto `www.`; não testamos.
+- (−) Tirar uma ferramenta do agente vale a partir da próxima execução. Para cortar na hora, crie uma regra `deny` ou cancele a execução.
+- (−) Um processo aprovado que crie a própria sessão (`setsid`) sobrevive ao fim da execução.

@@ -24,7 +24,7 @@ A Fase 4 dá ferramentas aos agentes. Cada chamada chega pelo `--permission-prom
 Opção 1 nas duas.
 
 - **Nível por agente**, usado quando nenhuma regra casa: `ask` (padrão) pergunta tudo; `workspace` libera ler e escrever arquivos no workspace e pergunta o resto. "Acesso total" fica para quando houver container (Fase 10).
-- **Travas fixas**, que nenhuma regra afrouxa: caminho fora do workspace (links simbólicos resolvidos) ou com `..`, domínio em grafia não canônica (Unicode, IPv4 abreviado), ferramenta desconhecida sem regra, entrada malformada ou grande demais e escrita em `.claude`, `.mcp.json` e `.git` (o CLI e o git executam o que está ali).
+- **Travas fixas**, que nenhuma regra afrouxa: caminho fora do workspace (links simbólicos resolvidos) ou com `..`, domínio em grafia não canônica (Unicode, IPv4 abreviado), ferramenta desconhecida sem regra, entrada malformada ou grande demais e escrita em `.claude`, `.mcp.json`, `.git` e em arquivo chamado `HEAD` (o CLI e o git executam o que está ali).
 - **Escopo da regra:** arquivos por glob relativo ao workspace, com `*`, `?` e `**` (`src/**`); buscas (Glob, Grep) por pasta inteira (`secrets/**`), e uma busca que parte de cima de uma pasta restrita pergunta; comando exato, ou prefixo com ` *` no fim (`go test *`); domínio exato ou `*.exemplo.com`. Vazio casa tudo.
 - **Simulador** usa o mesmo código da decisão real.
 
@@ -41,5 +41,5 @@ Opção 1 nas duas.
 
 1. O aprovador devolve em `updatedInput` o caminho absoluto já resolvido, para o CLI usar exatamente o que foi avaliado.
 2. Conferir no spike como o CLI trata links em buscas com curinga (`*/x`), caminhos relativos depois de `cd` e redirecionamentos do WebFetch.
-3. Impedir que o git aceite o próprio workspace como repositório (`HEAD`, `config`, `refs` na raiz): `safe.bareRepository=explicit` no ambiente do processo.
+3. Impedir que o git aceite o próprio workspace como repositório (`HEAD`, `config`, `refs` na raiz): ver ADR-021.
 4. Conferir a sintaxe de Glob do CLI (nome sem `/` casa em qualquer nível?) e se, no Linux, Glob e Grep só existem quando citados em `--tools`. Sem eles, o modelo busca por `find`/`grep` via Bash e as regras de busca não têm efeito.

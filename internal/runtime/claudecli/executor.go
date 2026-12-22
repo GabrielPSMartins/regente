@@ -99,8 +99,8 @@ func New(o Options) (*Executor, error) {
 func cleanEnv(getenv func(string) string) []string {
 	env := []string{
 		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
-		// O git não pode aceitar o próprio workspace como repositório "bare":
-		// o config dele executa programas até com `git status` (ADR-019).
+		// Segunda camada: o git >= 2.38 não aceita o workspace como repositório
+		// "bare". Versões antigas ignoram; a trava é a política (ADR-021).
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit",
 	}
 	for _, k := range []string{"HOME", "PATH", "LANG"} {
@@ -221,15 +221,28 @@ func (e *Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runti
 	cmd.WaitDelay = e.killGrace                              // depois disso, SIGKILL e pipes fechados
 	stderr := &tailBuffer{max: 4 << 10}
 	cmd.Stderr = stderr
-	stdout, err := cmd.StdoutPipe()
+	// Pipe próprio, e não StdoutPipe: assim dá para esperar o processo em
+	// paralelo e não ficar preso a um neto que herdou o stdout.
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		return fail("não foi possível iniciar o claude")
 	}
-	if err := cmd.Start(); err != nil {
+	defer func() { _ = stdout.Close() }()
+	cmd.Stdout = stdoutW
+	err = cmd.Start()
+	_ = stdoutW.Close() // a ponta de escrita fica só com o filho
+	if err != nil {
 		e.log.ErrorContext(ctx, "claudecli: iniciar", "run_id", spec.RunID, "err", err)
 		return fail("não foi possível iniciar o claude")
 	}
-	defer killGroup(cmd) // garante que nenhum neto sobrevive
+	defer killGroup(cmd) // derruba os netos do mesmo grupo (quem usa setsid escapa, ADR-021)
+	exited := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		killGroup(cmd)
+		_ = stdout.SetReadDeadline(time.Now().Add(e.killGrace)) // o que já foi escrito ainda é lido
+		exited <- err
+	}()
 
 	p := NewParser(expectFor(spec))
 	parseErr := e.consume(stdout, p, emit)
@@ -237,7 +250,7 @@ func (e *Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runti
 		// Saída inválida ou capacidade não autorizada: derruba o processo já.
 		_ = terminateGroup(cmd)
 	}
-	waitErr := cmd.Wait()
+	waitErr := <-exited
 
 	res := runtime.RunFinished{Status: runtime.StatusFailed, SessionID: p.SessionID()}
 	if fin := p.Finished(); fin != nil {
@@ -277,7 +290,7 @@ func (e *Executor) consume(r io.Reader, p *Parser, emit runtime.Emit) error {
 			emit(ev)
 		}
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, os.ErrClosed) {
+	if err := sc.Err(); err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, os.ErrDeadlineExceeded) {
 		return fmt.Errorf("ler saída do claude: %w", err)
 	}
 	return nil

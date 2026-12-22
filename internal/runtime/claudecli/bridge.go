@@ -135,7 +135,7 @@ func (b *bridge) handle(ctx context.Context, c net.Conn) {
 	}()
 	res := b.authorize(ctx, req)
 	_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	_ = json.NewEncoder(c).Encode(res)
+	_ = encode(c, res)
 }
 
 // authorize isola panics: um defeito aqui nega a ação e não derruba o Hub.
@@ -159,7 +159,7 @@ func AskBridge(ctx context.Context, socket, token, tool string, input json.RawMe
 	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	if err := json.NewEncoder(c).Encode(bridgeRequest{Token: token, Tool: tool, Input: input}); err != nil {
+	if err := encode(c, bridgeRequest{Token: token, Tool: tool, Input: input}); err != nil {
 		return runtime.Permission{}, err
 	}
 	var p runtime.Permission
@@ -167,4 +167,10 @@ func AskBridge(ctx context.Context, socket, token, tool string, input json.RawMe
 		return runtime.Permission{}, fmt.Errorf("resposta do Regente: %w", err)
 	}
 	return p, nil
+}
+
+func encode(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false) // <, > e & ocupariam 6 bytes cada e estourariam maxLine
+	return enc.Encode(v)
 }

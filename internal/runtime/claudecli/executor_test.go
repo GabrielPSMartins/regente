@@ -56,6 +56,12 @@ func fakeClaude(mode string) int {
 		replay("multi.jsonl")
 	case "tool":
 		fakeToolCall()
+	case "orphan": // termina normalmente, mas deixa um filho com o stdout aberto
+		c := exec.Command("setsid", "sleep", "20") //nolint:noctx // o teste mede se o executor espera por ele
+		c.Stdout = os.Stdout
+		_ = c.Start()
+		time.Sleep(100 * time.Millisecond) // o setsid precisa sair do grupo antes do fim
+		replay("basic.jsonl")
 	case "garbage":
 		fmt.Println("isto não é json")
 		time.Sleep(time.Minute) // o executor deve matar
@@ -252,6 +258,18 @@ func cancelAfterStart(t *testing.T, e *Executor) (runtime.RunFinished, time.Dura
 		t.Fatal("Execute não voltou após cancelar")
 	}
 	return runtime.RunFinished{}, 0
+}
+
+func TestOrphanHoldingStdoutDoesNotBlock(t *testing.T) {
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("sem setsid")
+	}
+	e, _ := newTestExecutor(t, "orphan", "PATH="+os.Getenv("PATH"))
+	start := time.Now()
+	res := e.Execute(context.Background(), spec(t), (&executortest.Recorder{}).Emit)
+	if res.Status != runtime.StatusCompleted || time.Since(start) > 10*time.Second {
+		t.Fatalf("%+v em %v", res, time.Since(start))
+	}
 }
 
 func TestCancelTerminatesProcess(t *testing.T) {

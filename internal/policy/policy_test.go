@@ -123,6 +123,10 @@ func TestDecide(t *testing.T) {
 		{"espaço antes do absoluto", LevelWorkspace, allowAll, "Read", file(" /etc/passwd"), Deny},
 		{"glob por link para fora", LevelWorkspace, allowAll, "Glob", input(t, "pattern", "fora/*"), Deny},
 		{"glob literal por link", LevelWorkspace, allowAll, "Glob", input(t, "path", "src", "pattern", "../fora/x"), Deny},
+		{"repositório git montado na raiz", LevelWorkspace, allowAll, "Write", file("HEAD"), Deny},
+		{"repositório git em subpasta", LevelWorkspace, allowAll, "Edit", file("a/b/head"), Deny},
+		{"nome que só contém HEAD", LevelWorkspace, nil, "Write", file("HEADERS.md"), Allow},
+		{"ler HEAD", LevelWorkspace, nil, "Read", file("HEAD"), Allow},
 		{"glob com espaço no fim do caminho", LevelWorkspace, noSecrets, "Glob", input(t, "path", "secrets ", "pattern", "*"), Deny},
 		{"glob com espaço antes do padrão", LevelWorkspace, allowAll, "Glob", input(t, "pattern", " /etc/*"), Deny},
 		{"BOM antes do absoluto", LevelWorkspace, allowAll, "Read", file("\ufeff/etc/passwd"), Deny},
@@ -242,6 +246,7 @@ func TestCheckPinsInput(t *testing.T) {
 		{"busca sem caminho", "Grep", `{"pattern":"x"}`, `{"path":"` + root + `","pattern":"x"}`},
 		{"chave repetida", "Read", `{"file_path":"/etc/passwd","file_path":"src/x"}`, `{"file_path":"` + root + `/src/x"}`},
 		{"comando", "Bash", `{"command":"ls","timeout":12345678901234567890}`, `{"command":"ls","timeout":12345678901234567890}`},
+		{"sem escapar html", "Write", `{"file_path":"src/x","content":"<a>&"}`, `{"content":"<a>&","file_path":"` + root + `/src/x"}`},
 		{"fora", "Read", `{"file_path":"/etc/passwd"}`, ""},
 	} {
 		v, got, err := svc.Check(context.Background(), "a1", tc.tool, json.RawMessage(tc.in))

@@ -65,18 +65,19 @@ func TestAuthorize(t *testing.T) {
 		want     string // trecho da resposta do fake
 		asked    int
 	}{
-		"política libera":           {bash, []runtime.Verdict{allow}, nil, approverStub{}, false, `executaria Bash {"command":"ls"}`, 0},
-		"usa a entrada da política": {bash, []runtime.Verdict{{Decision: "allow", Input: json.RawMessage(`{"command":"fixo"}`)}}, nil, approverStub{}, false, `{"command":"fixo"}`, 0},
-		"política nega":             {bash, []runtime.Verdict{{Decision: "deny", Reason: "proibido"}}, nil, approverStub{}, false, "negado: proibido", 0},
-		"veredito vazio nega":       {bash, []runtime.Verdict{{}}, nil, approverStub{}, false, "negado", 0},
-		"política com erro":         {bash, []runtime.Verdict{allow}, errors.New("x"), approverStub{}, false, "negado: erro ao avaliar", 0},
-		"ferramenta não listada":    {`/tool Write {"file_path":"x"}`, []runtime.Verdict{allow}, nil, approverStub{}, false, "negado: ferramenta não liberada", 0},
-		"pessoa aprova":             {bash, []runtime.Verdict{ask}, nil, approverStub{ok: true}, false, "executaria Bash", 1},
-		"pessoa nega":               {bash, []runtime.Verdict{ask}, nil, approverStub{}, false, "negado: resposta da pessoa", 1},
-		"aprovador falha":           {bash, []runtime.Verdict{ask}, nil, approverStub{ok: true, err: errors.New("x")}, false, "negado", 1},
-		"regra nega na espera":      {bash, []runtime.Verdict{ask, {Decision: "deny"}}, nil, approverStub{ok: true}, false, "negado: a política ou o caminho mudou", 1},
-		"caminho muda na espera":    {bash, []runtime.Verdict{ask, {Decision: "ask", Input: json.RawMessage(`{"outro":1}`)}}, nil, approverStub{ok: true}, false, "negado: a política ou o caminho mudou", 1},
-		"sem auditoria":             {bash, []runtime.Verdict{allow}, nil, approverStub{}, true, "negado: falha ao registrar", 0},
+		"política libera":               {bash, []runtime.Verdict{allow}, nil, approverStub{}, false, `executaria Bash {"command":"ls"}`, 0},
+		"usa a entrada da política":     {bash, []runtime.Verdict{{Decision: "allow", Input: json.RawMessage(`{"command":"fixo"}`)}}, nil, approverStub{}, false, `{"command":"fixo"}`, 0},
+		"política nega":                 {bash, []runtime.Verdict{{Decision: "deny", Reason: "proibido"}}, nil, approverStub{}, false, "negado: proibido", 0},
+		"veredito vazio nega":           {bash, []runtime.Verdict{{}}, nil, approverStub{}, false, "negado", 0},
+		"política com erro":             {bash, []runtime.Verdict{allow}, errors.New("x"), approverStub{}, false, "negado: erro ao avaliar", 0},
+		"ferramenta não listada":        {`/tool Write {"file_path":"x"}`, []runtime.Verdict{allow}, nil, approverStub{}, false, "negado: ferramenta não liberada", 0},
+		"pessoa aprova":                 {bash, []runtime.Verdict{ask}, nil, approverStub{ok: true}, false, "executaria Bash", 1},
+		"pessoa nega":                   {bash, []runtime.Verdict{ask}, nil, approverStub{}, false, "negado: resposta da pessoa", 1},
+		"aprovador falha":               {bash, []runtime.Verdict{ask}, nil, approverStub{ok: true, err: errors.New("x")}, false, "negado", 1},
+		"regra nega na espera":          {bash, []runtime.Verdict{ask, {Decision: "deny"}}, nil, approverStub{ok: true}, false, "negado: a política ou o caminho mudou", 1},
+		"caminho muda na espera":        {bash, []runtime.Verdict{ask, {Decision: "ask", Input: json.RawMessage(`{"outro":1}`)}}, nil, approverStub{ok: true}, false, "negado: a política ou o caminho mudou", 1},
+		"link do padrão muda na espera": {bash, []runtime.Verdict{{Decision: "ask", Target: "src"}, {Decision: "ask", Target: "secrets"}}, nil, approverStub{ok: true}, false, "negado: a política ou o caminho mudou", 1},
+		"sem auditoria":                 {bash, []runtime.Verdict{allow}, nil, approverStub{}, true, "negado: falha ao registrar", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fixture{bus: eventbus.New[runtime.Event](1024), audit: &recorder{}}

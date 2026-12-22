@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +62,7 @@ func (s *Service) pin(agentID, tool string, input json.RawMessage) (json.RawMess
 	}
 	key := pathKey(tool)
 	if key == "" {
-		return json.Marshal(in)
+		return marshal(in)
 	}
 	p := "."
 	if raw, ok := in[key]; ok {
@@ -80,7 +81,19 @@ func (s *Service) pin(agentID, tool string, input json.RawMessage) (json.RawMess
 	if in[key], err = json.Marshal(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 		return nil, err
 	}
-	return json.Marshal(in)
+	return marshal(in)
+}
+
+// marshal não escapa <, > e &: cada um viraria 6 bytes, e um arquivo grande
+// passaria do limite da ponte.
+func marshal(v any) (json.RawMessage, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(b.Bytes()), nil
 }
 
 // Suggest devolve o escopo da regra allow que liberaria esta ação daqui em

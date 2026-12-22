@@ -83,7 +83,7 @@ func (p policyForRuntime) Check(ctx context.Context, agentID, tool string, input
 	if err != nil {
 		return runtime.Verdict{}, err
 	}
-	out := runtime.Verdict{Reason: v.Reason, RuleID: v.RuleID, Input: fixed}
+	out := runtime.Verdict{Reason: v.Reason, RuleID: v.RuleID, Target: v.Target, Input: fixed}
 	switch v.Decision {
 	case policy.Allow:
 		out.Decision = runtime.VerdictAllow
@@ -115,6 +115,12 @@ func (a approvalsForRuntime) Ask(ctx context.Context, r runtime.ApprovalRequest,
 	if info.ID != "" {
 		info.Status = string(st)
 		notify(info)
+	}
+	switch {
+	case errors.Is(err, approvals.ErrTooManyPending):
+		return false, "há aprovações pendentes demais; espere a pessoa responder", nil
+	case errors.Is(err, approvals.ErrBadRequest):
+		return false, "a entrada é grande demais para ser aprovada por uma pessoa", nil
 	}
 	switch st {
 	case approvals.Approved:

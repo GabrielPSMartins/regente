@@ -92,6 +92,9 @@ type Verdict struct {
 	Decision Decision `json:"decision"`
 	Reason   string   `json:"reason"`
 	RuleID   string   `json:"rule_id,omitempty"` // regra que decidiu, se houve
+	// Target é o que foi avaliado: caminho real (no Glob, com o início do
+	// padrão), comando ou domínio.
+	Target string `json:"-"`
 }
 
 type kind int
@@ -249,7 +252,7 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 		}
 		a.target = rel
 		if a.kind == kindWrite && protected(rel) {
-			return a, "escrita em arquivo de configuração protegido (.claude, .mcp.json, .git)"
+			return a, "escrita em arquivo de configuração protegido (.claude, .mcp.json, .git, HEAD)"
 		}
 	case kindCommand:
 		c, ok := str("command")
@@ -352,10 +355,13 @@ func escapes(pattern string) bool {
 }
 
 // protected: o CLI lê hooks e servidores MCP desses arquivos, e o git
-// executa hooks. EqualFold cobre sistemas de arquivos que ignoram a caixa.
+// executa hooks. HEAD: uma pasta com HEAD, config, objects e refs já é um
+// repositório para o git, e o config dele executa programas até com
+// `git status`; sem HEAD, não é. EqualFold cobre sistemas de arquivos que
+// ignoram a caixa.
 func protected(rel string) bool {
 	for _, part := range strings.Split(rel, "/") {
-		for _, p := range []string{".claude", ".mcp.json", ".git"} {
+		for _, p := range []string{".claude", ".mcp.json", ".git", "HEAD"} {
 			if strings.EqualFold(part, p) {
 				return true
 			}
@@ -440,6 +446,12 @@ func (p Policy) decide(tool string, input json.RawMessage, resolve PathResolver)
 	if problem != "" {
 		return Verdict{Decision: Deny, Reason: problem}
 	}
+	v := p.judge(a)
+	v.Target = a.target
+	return v
+}
+
+func (p Policy) judge(a action) Verdict {
 	var best, crossed *Rule
 	for i := range p.Rules {
 		r := &p.Rules[i]
