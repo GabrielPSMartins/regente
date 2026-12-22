@@ -35,6 +35,17 @@ func (s *Service) Decide(ctx context.Context, agentID, tool string, input json.R
 	return p.decide(tool, input, func(path string) (string, error) { return s.ws.Resolve(agentID, path) }), nil
 }
 
+// Suggest devolve o escopo da regra allow que liberaria esta ação daqui em
+// diante. ok falso: a ação só pode ser aprovada uma vez.
+func (s *Service) Suggest(ctx context.Context, agentID, tool string, input json.RawMessage) (scope string, ok bool, err error) {
+	p, err := s.repo.Policy(ctx, agentID)
+	if err != nil {
+		return "", false, err
+	}
+	scope, ok = p.suggest(tool, input, func(path string) (string, error) { return s.ws.Resolve(agentID, path) })
+	return scope, ok, nil
+}
+
 // Simulate mostra o que Decide responderia, sem executar nada.
 func (s *Service) Simulate(ctx context.Context, userID, agentID, tool string, input json.RawMessage) (Verdict, error) {
 	if err := s.owned(ctx, userID, agentID); err != nil {

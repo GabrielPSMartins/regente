@@ -74,6 +74,14 @@ func (a agentsForPolicy) OwnerOf(ctx context.Context, id string) (string, error)
 	return ag.Owner, err
 }
 
+// rulesForApprovals implementa approvals.Rules.
+type rulesForApprovals struct{ svc *policy.Service }
+
+func (r rulesForApprovals) Allow(ctx context.Context, userID, agentID, tool, scope string) (string, error) {
+	rule, err := r.svc.AddRule(ctx, userID, agentID, tool, scope, policy.Allow)
+	return rule.ID, err
+}
+
 // budgetForRuntime implementa runtime.UsageGate.
 type budgetForRuntime struct{ svc *budget.Service }
 

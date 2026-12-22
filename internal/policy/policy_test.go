@@ -191,6 +191,43 @@ func TestDecide(t *testing.T) {
 	}
 }
 
+func TestSuggest(t *testing.T) {
+	ws := workspace(t)
+	bash := func(c string) json.RawMessage { return input(t, "command", c) }
+	for _, tc := range []struct {
+		name  string
+		rules []Rule
+		tool  string
+		in    json.RawMessage
+		scope string
+		ok    bool
+	}{
+		{"comando exato", nil, "Bash", bash("go test ./..."), "go test ./...", true},
+		{"sandbox no padrão", nil, "Bash", json.RawMessage(`{"command":"ls","dangerouslyDisableSandbox":false}`), "ls", true},
+		{"sandbox desligado", nil, "Bash", json.RawMessage(`{"command":"ls","dangerouslyDisableSandbox":true}`), "", false},
+		{"comando composto", nil, "Bash", bash("ls; rm x"), "", false},
+		{"arquivo", nil, "Write", input(t, "file_path", "src/novo.go"), "src/novo.go", true},
+		{"nome com curinga", nil, "Write", input(t, "file_path", "src/*"), "", false},
+		{"nome com colchete", nil, "Write", input(t, "file_path", "app/[id]/x"), "", false},
+		{"busca em pasta", nil, "Grep", input(t, "pattern", "x", "path", "src"), "src/**", true},
+		{"busca na raiz", nil, "Grep", input(t, "pattern", "x"), "", true},
+		{"domínio", nil, "WebFetch", input(t, "url", "https://Exemplo.com/a"), "exemplo.com", true},
+		{"ipv6", nil, "WebFetch", input(t, "url", "http://[::1]/"), "", false},
+		{"mcp", nil, "mcp__github__get_pr", input(t, "id", "1"), "", true},
+		{"ferramenta desconhecida", nil, "Agent", input(t, "x", "1"), "", false},
+		{"fora do workspace", nil, "Read", input(t, "file_path", "/etc/passwd"), "", false},
+		{"regra ask vence", []Rule{{Tool: "Bash", Decision: Ask}}, "Bash", bash("ls"), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolve := func(p string) (string, error) { return ws.Resolve("a1", p) }
+			scope, ok := Policy{Level: LevelAsk, Rules: tc.rules}.suggest(tc.tool, tc.in, resolve)
+			if ok != tc.ok || (ok && scope != tc.scope) {
+				t.Fatalf("%q %v", scope, ok)
+			}
+		})
+	}
+}
+
 func TestRuleValidation(t *testing.T) {
 	for _, r := range []Rule{
 		{Tool: "Bash", Decision: "talvez"}, {Tool: "", Decision: Allow}, {Tool: "*", Decision: Allow}, {Tool: "Task", Decision: Allow},

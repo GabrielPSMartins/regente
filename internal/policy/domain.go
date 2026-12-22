@@ -271,9 +271,10 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 				a.parts = append(a.parts, strings.Join(strings.Fields(seg), " "))
 			}
 		}
-		for k := range in {
-			switch k {
-			case "command", "description", "timeout", "run_in_background":
+		for k, v := range in {
+			switch {
+			case k == "command", k == "description", k == "timeout", k == "run_in_background":
+			case k == "dangerouslyDisableSandbox" && v == false: // o CLI manda o padrão explícito (spike §12)
 			default: // ex.: desligar sandbox. Opção que não conhecemos pede pessoa.
 				a.noAllow = true
 				a.parts = append(a.parts, c)
@@ -456,6 +457,38 @@ func (p Policy) decide(tool string, input json.RawMessage, resolve PathResolver)
 		return Verdict{Decision: Ask, Reason: "comando composto ou com opção especial sempre pergunta"}
 	}
 	return Verdict{Decision: Ask, Reason: "nenhuma regra libera esta ação"}
+}
+
+// suggest devolve o escopo da menor regra allow que liberaria exatamente esta
+// ação. ok falso: nenhuma regra a liberaria (comando composto, regra ask ou
+// deny que vence, nome de arquivo com curinga...).
+func (p Policy) suggest(tool string, input json.RawMessage, resolve PathResolver) (scope string, ok bool) {
+	a, problem := parse(tool, input, resolve)
+	if problem != "" || a.noAllow {
+		return "", false
+	}
+	switch a.kind {
+	case kindRead, kindWrite:
+		if strings.ContainsAny(a.target, "*?") { // viraria um padrão mais amplo que o arquivo
+			return "", false
+		}
+		scope = a.target
+	case kindSearch:
+		if a.target != "." {
+			scope = a.target + "/**"
+		}
+	case kindCommand, kindWeb:
+		scope = a.target
+	case kindMCP: // sem escopo conhecido: a regra vale para a ferramenta
+	case kindUnknown:
+		return "", false
+	}
+	r := Rule{Tool: tool, Scope: scope, Decision: Allow}
+	if r.validate() != nil {
+		return "", false
+	}
+	with := Policy{Level: p.Level, Rules: append(slices.Clone(p.Rules), r)}
+	return scope, with.decide(tool, input, resolve).Decision == Allow
 }
 
 func newID() string {

@@ -123,6 +123,8 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | 🔒 `GET/PUT /api/agents/{id}/policy` | lê o nível e as regras · troca o nível (`{level}`: `ask` ou `workspace`) |
 | 🔒 `POST /api/agents/{id}/policy/rules` · `DELETE /api/agents/{id}/policy/rules/{rule}` | regras: `{tool, scope, decision}`; a mais restritiva vence ([ADR-019](docs/adr/ADR-019-motor-de-politica.md)) |
 | 🔒 `POST /api/agents/{id}/policy/simulate` | `{tool, input}` → decisão e motivo, sem executar nada |
+| 🔒 `GET /api/approvals` · `GET /api/approvals/{id}` | pedidos de aprovação (`?status=pending` filtra); o detalhe traz a entrada completa da ferramenta |
+| 🔒 `POST /api/approvals/{id}/decide` | `{decision: "approve"\|"deny", remember?}`; `remember` cria a regra mostrada em `remember_scope` ([ADR-020](docs/adr/ADR-020-fila-de-aprovacoes.md)) |
 | 🔒 `GET/POST /api/secrets` · `PUT/DELETE /api/secrets/{id}` | cofre; **nenhuma rota devolve o valor** de um segredo |
 | 🔒 admin `GET /api/audit?after=&limit=` · `GET /api/audit/verify` | auditoria paginada · verificação da cadeia |
 

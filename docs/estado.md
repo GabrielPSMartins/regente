@@ -11,10 +11,11 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 - Teste de ponta a ponta com o executor `fake` (`cmd/regente/conversations_e2e_test.go`): criar agente, enviar mensagem, receber o streaming, retomar a sessão, cancelar no meio e bater no limite de uso.
 
 - Fase 4: motor de política por agente, com regras, travas fixas e simulador (`internal/policy`). **Ainda não decide nada em execução real.**
+- Fase 4: fila de aprovações (`internal/approvals`): prazo de 5 min, aprovar uma vez ou lembrar a regra. **Ainda não recebe pedidos de execuções reais.**
 
 ## Falta na Fase 4
 
-- `approvals`: fila, expiração (expirou = negado), aprovar uma vez ou lembrar a regra.
+- Aprovação da [ADR-020](adr/ADR-020-fila-de-aprovacoes.md) (hoje Proposta).
 - Servidor MCP mínimo com `permission_prompt` e ferramentas ligadas ao executor. O spike com o `claude` real validou o caminho ([relatório, §12](spikes/claudecli.md)): o executor precisa mandar `permissions.ask` para cada ferramenta, senão leituras não passam pela política.
 
 ## Falta na Fase 3
@@ -29,6 +30,7 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 | `feat/fase-3-budget` (d359201, sai da anterior) | aprovada em testes, segurança e desempenho | depois da anterior |
 | `feat/fase-4-policy` (sai da anterior) | aprovada em 1c964bf; os ajustes finais sugeridos na validação só passaram pelos testes | depois da anterior |
 | `spike/fase-4-permission-prompt` (sai da anterior) | só documentação, golden files e scripts de spike; ainda sem validador | depois da anterior |
+| `feat/fase-4-approvals` (sai da anterior) | em validação | depois da anterior |
 
 Os PRs dependem do `gh` (GitHub CLI) instalado e logado. Depois do último merge: subagente **qa** na `development` e, se aprovar, PR para a `main`.
 

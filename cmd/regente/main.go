@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/agents"
+	"github.com/GabrielPSMartins/regente/internal/approvals"
 	"github.com/GabrielPSMartins/regente/internal/audit"
 	"github.com/GabrielPSMartins/regente/internal/auth"
 	"github.com/GabrielPSMartins/regente/internal/budget"
@@ -259,6 +260,13 @@ func serve(ctx context.Context, args []string, e env) error {
 	policySvc := policy.NewService(policy.NewSQLiteRepository(c.db), agentsForPolicy{agentsSvc},
 		policy.DirWorkspaces{Root: cfg.WorkspacesDir()}, c.audit, log)
 	policy.NewHandler(policySvc, currentUserID, log).Register(mux, authHTTP.Protect)
+
+	approvalsSvc := approvals.NewService(approvals.NewSQLiteRepository(c.db), rulesForApprovals{policySvc},
+		approvals.DefaultTTL, c.audit, log)
+	if err := approvalsSvc.Recover(ctx); err != nil {
+		return err
+	}
+	approvals.NewHandler(approvalsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
 	// Execução de agentes (ADR-014): só os agentes do RunnerUser rodam aqui.
 	runner, err := localRunner(ctx, cfg, e, c.auth, log)
