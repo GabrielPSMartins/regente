@@ -15,6 +15,7 @@ import (
 var (
 	ErrNotFound     = errors.New("agente não encontrado")
 	ErrForbidden    = errors.New("agente pertence a outra pessoa")
+	ErrBusy         = errors.New("o agente está executando: cancele a resposta antes de apagar")
 	ErrNameConflict = errors.New("você já tem um agente com esse nome")
 )
 

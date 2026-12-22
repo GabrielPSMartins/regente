@@ -12,6 +12,10 @@ import (
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
 )
 
+// persistTimeout limita gravações que não podem ser abandonadas quando o
+// cliente desconecta (auditoria, mensagem de uma execução já iniciada).
+const persistTimeout = 5 * time.Second
+
 // MaxPage limita mensagens e conversas por página.
 const MaxPage = 500
 
@@ -56,7 +60,10 @@ func (s *Service) record(ctx context.Context, userID, action, target string, err
 	case err != nil:
 		out = auditlog.Failure
 	}
-	return errors.Join(err, s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details}))
+	// A ação já aconteceu: audita mesmo que o cliente tenha desconectado.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	return errors.Join(err, s.audit.Record(actx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details}))
 }
 
 // Create abre uma conversa com um agente do usuário.
@@ -146,7 +153,8 @@ func (s *Service) send(ctx context.Context, userID, convID, content string) (Mes
 		return Message{}, "", err
 	}
 	runID, wait, err := s.runs.Start(ctx, RunRequest{
-		UserID: userID, AgentID: c.AgentID, Prompt: content, ResumeSessionID: c.SessionID, Topic: Topic(convID),
+		UserID: userID, AgentID: c.AgentID, Prompt: content, ResumeSessionID: c.SessionID,
+		ResumeExecutor: c.SessionExecutor, Topic: Topic(convID),
 	})
 	if err != nil {
 		s.unreserve(convID)
@@ -161,15 +169,18 @@ func (s *Service) send(ctx context.Context, userID, convID, content string) (Mes
 	s.mu.Unlock()
 	now := s.now().UTC()
 	bg := context.WithoutCancel(ctx)
+	pctx, cancel := context.WithTimeout(bg, persistTimeout)
+	defer cancel()
 
-	msg, err := s.repo.AppendMessage(ctx, Message{ID: newID(), ConversationID: convID, Role: RoleUser, Content: content,
+	msg, err := s.repo.AppendMessage(pctx, Message{ID: newID(), ConversationID: convID, Role: RoleUser, Content: content,
 		RunID: runID, Status: MessageComplete, CreatedAt: now})
 	if err == nil {
-		err = s.repo.CreateRun(ctx, RunRecord{ID: runID, ConversationID: convID, AgentID: c.AgentID, Owner: userID,
+		err = s.repo.CreateRun(pctx, RunRecord{ID: runID, ConversationID: convID, AgentID: c.AgentID, Owner: userID,
 			Status: "running", StartedAt: now})
 	}
 	if err == nil && c.Title == "" {
-		err = s.repo.UpdateConversation(ctx, convID, titleFrom(content), c.SessionID, now)
+		c.Title, c.UpdatedAt = titleFrom(content), now
+		err = s.repo.UpdateConversation(pctx, c)
 	}
 	go s.finish(bg, c, runID, wait)
 	if err != nil {
@@ -211,11 +222,11 @@ func (s *Service) finish(ctx context.Context, c Conversation, runID string, wait
 	if err != nil {
 		return // conversa apagada no meio: nada a atualizar
 	}
-	session := cur.SessionID
 	if res.SessionID != "" {
-		session = res.SessionID
+		cur.SessionID, cur.SessionExecutor = res.SessionID, res.Executor
 	}
-	if err := s.repo.UpdateConversation(ctx, c.ID, cur.Title, session, now); err != nil {
+	cur.UpdatedAt = now
+	if err := s.repo.UpdateConversation(ctx, cur); err != nil {
 		s.log.ErrorContext(ctx, "atualizar conversa", "conversation_id", c.ID, "err", err)
 	}
 }

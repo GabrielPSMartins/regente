@@ -30,13 +30,15 @@ const MaxTitleLen = 200
 
 // Conversation é uma conversa 1:1 com um agente.
 type Conversation struct {
-	ID        string    `json:"id"`
-	Owner     string    `json:"owner"`
-	AgentID   string    `json:"agent_id"`
-	Title     string    `json:"title"`
-	SessionID string    `json:"-"` // interno: usado no --resume
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string `json:"id"`
+	Owner     string `json:"owner"`
+	AgentID   string `json:"agent_id"`
+	Title     string `json:"title"`
+	SessionID string `json:"-"` // interno: usado no --resume
+	// SessionExecutor é quem abriu a sessão; outro executor não a retoma.
+	SessionExecutor string    `json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 	// ActiveRunID é preenchido na leitura se houver resposta em andamento.
 	ActiveRunID string `json:"active_run_id,omitempty"`
 }

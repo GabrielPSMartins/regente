@@ -127,6 +127,7 @@ O cliente envia `{"type":"subscribe","conversation_id":"..."}` (ou `unsubscribe`
 - Assine **antes** de enviar a mensagem, para não perder os primeiros eventos.
 - A resposta é gravada logo **depois** do `run_finished`; a conversa está livre quando `active_run_id` some do `GET`. Enviar antes disso responde 409.
 - `Origin` diferente do `Host` é recusado. Logout, expiração da sessão ou usuário desativado fecham a conexão em até 15 s. Cliente lento também é desconectado: reconecte e recarregue a conversa.
+- Limites: 20 conexões por usuário (acima disso, 429) e 16 conversas assinadas por conexão.
 
 ## Stack
 

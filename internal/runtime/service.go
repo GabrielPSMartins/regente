@@ -50,6 +50,9 @@ type StartRequest struct {
 	AgentID         string
 	Prompt          string
 	ResumeSessionID string
+	// ResumeExecutor é quem abriu a sessão. Se o executor de agora for
+	// outro, a sessão não existe para ele e a conversa começa uma nova.
+	ResumeExecutor string
 	// Topic é um tópico extra onde os eventos também saem (ex.:
 	// "conversation:<id>"). Quem chama assina ANTES do Start, para não
 	// perder os primeiros eventos.
@@ -69,6 +72,9 @@ type Run struct {
 	done   chan struct{}
 	result RunFinished
 }
+
+// Executor é o nome do executor desta execução.
+func (r *Run) Executor() string { return r.exec.Name() }
 
 // Done fecha quando a execução termina.
 func (r *Run) Done() <-chan struct{} { return r.done }
@@ -156,6 +162,9 @@ func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec,
 	exec, err := s.runners.RunnerFor(ctx, a.Owner)
 	if err != nil {
 		return nil, RunSpec{}, 0, err
+	}
+	if req.ResumeExecutor != exec.Name() {
+		req.ResumeSessionID = ""
 	}
 	ws := filepath.Join(s.cfg.WorkspaceRoot, a.ID)
 	if err := os.MkdirAll(ws, 0o700); err != nil {
@@ -304,6 +313,18 @@ func (s *Service) cancel(userID, runID string) error {
 		run.cancel()
 	}
 	return nil
+}
+
+// AgentBusy informa se o agente tem execução em andamento.
+func (s *Service) AgentBusy(agentID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.runs {
+		if r.AgentID == agentID {
+			return true
+		}
+	}
+	return false
 }
 
 // Get devolve uma execução ativa do usuário.

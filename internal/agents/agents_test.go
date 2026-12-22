@@ -51,7 +51,7 @@ func setup(t *testing.T) (*Service, *recorder) {
 		}
 	}
 	rec := &recorder{}
-	return NewService(NewSQLiteRepository(d), rec), rec
+	return NewService(NewSQLiteRepository(d), busy{}, rec), rec
 }
 
 func TestSpecValidation(t *testing.T) {
@@ -200,5 +200,27 @@ func TestHTTP(t *testing.T) {
 	}
 	if rec := do("u1", "DELETE", "/api/agents/"+a.ID, ""); rec.Code != 204 {
 		t.Fatalf("delete: %d", rec.Code)
+	}
+}
+
+// busy é um ActiveRuns de teste: agentes marcados estão executando.
+type busy map[string]bool
+
+func (b busy) AgentBusy(id string) bool { return b[id] }
+
+func TestDeleteRefusedWhileRunning(t *testing.T) {
+	s, _ := setup(t)
+	ctx := context.Background()
+	a, err := s.Create(ctx, "u1", Spec{Name: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.runs = busy{a.ID: true}
+	if err := s.Delete(ctx, "u1", a.ID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("apagou agente em execução: %v", err)
+	}
+	s.runs = busy{}
+	if err := s.Delete(ctx, "u1", a.ID); err != nil {
+		t.Fatal(err)
 	}
 }

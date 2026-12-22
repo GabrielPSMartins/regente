@@ -13,13 +13,14 @@ import (
 // compartilhamento em canais chega na Fase 9 (ADR-005).
 type Service struct {
 	repo  Repository
+	runs  ActiveRuns
 	audit auditlog.Logger
 	now   func() time.Time
 }
 
 // NewService cria o serviço.
-func NewService(repo Repository, audit auditlog.Logger) *Service {
-	return &Service{repo: repo, audit: audit, now: time.Now}
+func NewService(repo Repository, runs ActiveRuns, audit auditlog.Logger) *Service {
+	return &Service{repo: repo, runs: runs, audit: audit, now: time.Now}
 }
 
 func (s *Service) record(ctx context.Context, userID, action, id string, err error, details map[string]string) error {
@@ -126,6 +127,11 @@ func (s *Service) Delete(ctx context.Context, userID, id string) error {
 func (s *Service) delete(ctx context.Context, userID, id string) error {
 	if _, err := s.owned(ctx, userID, id); err != nil {
 		return err
+	}
+	// Apagar o agente apaga as conversas em cascata; com uma execução em
+	// andamento, ninguém mais conseguiria cancelá-la.
+	if s.runs.AgentBusy(id) {
+		return ErrBusy
 	}
 	return s.repo.Delete(ctx, id)
 }

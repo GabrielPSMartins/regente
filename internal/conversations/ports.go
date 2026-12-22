@@ -11,7 +11,7 @@ type Repository interface {
 	CreateConversation(ctx context.Context, c Conversation) error
 	Conversation(ctx context.Context, id string) (Conversation, error) // ErrNotFound
 	ListConversations(ctx context.Context, owner string, limit int) ([]Conversation, error)
-	UpdateConversation(ctx context.Context, id, title, sessionID string, at time.Time) error
+	UpdateConversation(ctx context.Context, c Conversation) error // título, sessão e UpdatedAt
 	DeleteConversation(ctx context.Context, id string) error
 
 	// AppendMessage atribui o próximo seq da conversa.
@@ -32,13 +32,14 @@ type AgentOwners interface {
 
 // RunRequest pede uma execução ao runtime.
 type RunRequest struct {
-	UserID, AgentID, Prompt, ResumeSessionID, Topic string
+	UserID, AgentID, Prompt, ResumeSessionID, ResumeExecutor, Topic string
 }
 
 // RunResult é o fim de uma execução, como o runtime informa.
 type RunResult struct {
 	Status     string // completed, cancelled, timeout, failed
 	SessionID  string
+	Executor   string // quem executou; dono da SessionID
 	Result     string
 	Partial    bool
 	Error      string

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -15,9 +16,10 @@ import (
 
 // Limites do WebSocket (ADR-015).
 const (
-	maxBody         = 100<<10 + 4<<10 // mensagem de até 100 KiB + JSON
-	wsReadLimit     = 4 << 10         // o cliente só manda comandos pequenos
+	maxBody         = 6*100<<10 + 4<<10 // 100 KiB de texto; escapes de JSON (\u00XX) multiplicam por até 6
+	wsReadLimit     = 4 << 10           // o cliente só manda comandos pequenos
 	wsMaxSubs       = 16
+	wsMaxConns      = 20 // por usuário
 	wsOutBuffer     = 256
 	wsWriteTimeout  = 10 * time.Second
 	wsPingInterval  = 30 * time.Second
@@ -41,11 +43,14 @@ type Handler struct {
 	log    *slog.Logger
 
 	sessionCheck time.Duration // intervalo entre revalidações
+
+	mu    sync.Mutex
+	conns map[string]int // usuário → WebSockets abertos
 }
 
 // NewHandler cria o handler.
 func NewHandler(svc *Service, who Identity, valid SessionCheck, stream Stream, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, who: who, valid: valid, stream: stream, log: log, sessionCheck: wsSessionCheck}
+	return &Handler{svc: svc, who: who, valid: valid, stream: stream, log: log, sessionCheck: wsSessionCheck, conns: map[string]int{}}
 }
 
 // Register registra as rotas. guard aplica sessão e CSRF; é obrigatório. O
@@ -173,6 +178,11 @@ func (h *Handler) ws(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.acquireConn(uid) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "WebSockets demais abertos; feche outras abas"})
+		return
+	}
+	defer h.releaseConn(uid)
 	// Sem OriginPatterns: só aceita Origin igual ao Host (ou ausente, como
 	// em clientes de terminal). Barra WebSocket cross-site (CSWSH).
 	conn, err := websocket.Accept(w, r, nil)
@@ -188,6 +198,24 @@ func (h *Handler) ws(w http.ResponseWriter, r *http.Request) {
 	defer s.unsubscribeAll()
 	go s.writer(ctx)
 	s.reader(ctx)
+}
+
+func (h *Handler) acquireConn(uid string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[uid] >= wsMaxConns {
+		return false
+	}
+	h.conns[uid]++
+	return true
+}
+
+func (h *Handler) releaseConn(uid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[uid]--; h.conns[uid] <= 0 {
+		delete(h.conns, uid)
+	}
 }
 
 type wsSession struct {
@@ -243,7 +271,13 @@ func (s *wsSession) subscribe(ctx context.Context, convID string) {
 		s.send(wsOut{Type: "error", ConversationID: convID, Error: "servidor encerrando"})
 		return
 	}
-	s.subs[convID] = stop
+	// O cancelamento é marcado por assinatura, não por conversa: quem cancela
+	// e reassina a mesma conversa já tem outra entrada em s.subs.
+	stopped := &atomic.Bool{}
+	s.subs[convID] = func() {
+		stopped.Store(true)
+		stop()
+	}
 	s.wg.Add(1)
 	s.mu.Unlock()
 
@@ -251,15 +285,12 @@ func (s *wsSession) subscribe(ctx context.Context, convID string) {
 	go func() {
 		defer s.wg.Done()
 		for ev := range events {
-			if !s.send(wsOut{Type: "event", ConversationID: convID, Event: ev}) {
+			if stopped.Load() || !s.send(wsOut{Type: "event", ConversationID: convID, Event: ev}) {
 				return
 			}
 		}
 		// Canal fechado sem unsubscribe: o bus desconectou por lentidão.
-		s.mu.Lock()
-		_, still := s.subs[convID]
-		s.mu.Unlock()
-		if still {
+		if !stopped.Load() {
 			_ = s.conn.Close(wsStatusTooSlow, "cliente lento: reconecte e recarregue a conversa")
 			s.cancel()
 		}
@@ -352,19 +383,27 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 // fail traduz erros. Conversa ou agente de outra pessoa respondem 404.
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	// As respostas usam só o texto do erro de domínio: err pode trazer junto
+	// a causa ou uma falha da auditoria, que ficam no log.
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrForbidden):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": ErrNotFound.Error()})
 	case errors.Is(err, ErrAgentNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": ErrAgentNotFound.Error()})
-	case errors.Is(err, ErrBusy), errors.Is(err, ErrNotRunning):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
-	case errors.Is(err, ErrInvalidTitle), errors.Is(err, ErrBadMessage):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": ErrBusy.Error()})
+	case errors.Is(err, ErrNotRunning):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": ErrNotRunning.Error()})
+	case errors.Is(err, ErrInvalidTitle):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": ErrInvalidTitle.Error()})
+	case errors.Is(err, ErrBadMessage):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": ErrBadMessage.Error()})
 	case errors.Is(err, ErrTooManyRuns):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": ErrTooManyRuns.Error()})
-	case errors.Is(err, ErrNoRunner), errors.Is(err, ErrShuttingDown):
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+	case errors.Is(err, ErrNoRunner):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrNoRunner.Error()})
+	case errors.Is(err, ErrShuttingDown):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrShuttingDown.Error()})
 	default:
 		h.log.ErrorContext(r.Context(), "conversas", "err", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "erro interno"})
@@ -376,6 +415,11 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "requisição grande demais"})
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON inválido"})
 		return false
 	}

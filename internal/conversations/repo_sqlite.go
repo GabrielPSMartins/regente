@@ -36,19 +36,19 @@ func pt(s string) (time.Time, error) {
 
 // CreateConversation grava uma conversa nova.
 func (r *SQLiteRepository) CreateConversation(ctx context.Context, c Conversation) error {
-	_, err := r.db.Write.ExecContext(ctx, `INSERT INTO conversations (id, owner, agent_id, title, session_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, c.ID, c.Owner, c.AgentID, c.Title, c.SessionID, ft(c.CreatedAt), ft(c.UpdatedAt))
+	_, err := r.db.Write.ExecContext(ctx, `INSERT INTO conversations (id, owner, agent_id, title, session_id, session_executor, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.Owner, c.AgentID, c.Title, c.SessionID, c.SessionExecutor, ft(c.CreatedAt), ft(c.UpdatedAt))
 	return err
 }
 
-const convCols = `id, owner, agent_id, title, session_id, created_at, updated_at`
+const convCols = `id, owner, agent_id, title, session_id, session_executor, created_at, updated_at`
 
 func scanConv(sc interface{ Scan(...any) error }) (Conversation, error) {
 	var (
 		c        Conversation
 		cat, uat string
 	)
-	if err := sc.Scan(&c.ID, &c.Owner, &c.AgentID, &c.Title, &c.SessionID, &cat, &uat); err != nil {
+	if err := sc.Scan(&c.ID, &c.Owner, &c.AgentID, &c.Title, &c.SessionID, &c.SessionExecutor, &cat, &uat); err != nil {
 		return Conversation{}, err
 	}
 	var err1, err2 error
@@ -86,9 +86,9 @@ func (r *SQLiteRepository) ListConversations(ctx context.Context, owner string, 
 }
 
 // UpdateConversation troca título, sessão e updated_at.
-func (r *SQLiteRepository) UpdateConversation(ctx context.Context, id, title, sessionID string, at time.Time) error {
-	res, err := r.db.Write.ExecContext(ctx, `UPDATE conversations SET title = ?, session_id = ?, updated_at = ? WHERE id = ?`,
-		title, sessionID, ft(at), id)
+func (r *SQLiteRepository) UpdateConversation(ctx context.Context, c Conversation) error {
+	res, err := r.db.Write.ExecContext(ctx, `UPDATE conversations SET title = ?, session_id = ?, session_executor = ?, updated_at = ?
+		WHERE id = ?`, c.Title, c.SessionID, c.SessionExecutor, ft(c.UpdatedAt), c.ID)
 	return affectedOne(res, err)
 }
 

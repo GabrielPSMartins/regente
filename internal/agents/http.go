@@ -135,6 +135,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": ErrNotFound.Error()})
 	case errors.Is(err, ErrNameConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"error": ErrNameConflict.Error()})
+	case errors.Is(err, ErrBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": ErrBusy.Error()})
 	case errors.As(err, &ve):
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "agente inválido", "problems": ve.Problems})
 	default:

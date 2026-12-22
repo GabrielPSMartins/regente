@@ -250,7 +250,8 @@ func serve(ctx context.Context, args []string, e env) error {
 	authHTTP.Register(mux)
 	audit.NewHandler(c.audit, log).Register(mux, authHTTP.ProtectAdmin)
 	vault.NewHandler(vaultSvc, currentUserID, log).Register(mux, authHTTP.Protect)
-	agentsSvc := agents.NewService(agents.NewSQLiteRepository(c.db), c.audit)
+	agentRuns := &runsForAgents{}
+	agentsSvc := agents.NewService(agents.NewSQLiteRepository(c.db), agentRuns, c.audit)
 	agents.NewHandler(agentsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
 	// Execução de agentes (ADR-014): só os agentes do RunnerUser rodam aqui.
@@ -262,6 +263,7 @@ func serve(ctx context.Context, args []string, e env) error {
 	defer bus.Close()
 	rt := runtime.NewService(runtime.Config{MaxConcurrentPerUser: cfg.MaxRuns, WorkspaceRoot: cfg.WorkspacesDir()},
 		agentsForRuntime{agentsSvc}, runner, bus, c.audit, log)
+	agentRuns.rt = rt
 	convs := conversations.NewService(conversations.NewSQLiteRepository(c.db), agentsForConversations{agentsSvc},
 		runsForConversations{rt}, c.audit, log)
 	if err := convs.Recover(ctx); err != nil {

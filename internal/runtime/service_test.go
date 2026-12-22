@@ -122,9 +122,18 @@ func TestRunLifecycle(t *testing.T) {
 	}
 
 	// Retomada mantém a sessão.
-	_, evs = collect(t, f, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "e agora?", ResumeSessionID: last.SessionID})
+	_, evs = collect(t, f, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "e agora?", ResumeSessionID: last.SessionID, ResumeExecutor: "fake"})
 	if fin := evs[len(evs)-1].Finished; fin.SessionID != last.SessionID {
 		t.Fatalf("retomada trocou a sessão: %s", fin.SessionID)
+	}
+
+	// Sessão aberta por outro executor não é retomada.
+	_, evs = collect(t, f, runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "oi", ResumeSessionID: "de-outro", ResumeExecutor: "claudecli"})
+	if fin := evs[len(evs)-1].Finished; fin.SessionID == "de-outro" || fin.Result != "eco: oi" {
+		t.Fatalf("retomou sessão de outro executor: %+v", fin)
+	}
+	if f.svc.AgentBusy("a2") {
+		t.Fatal("a2 nunca executou")
 	}
 }
 

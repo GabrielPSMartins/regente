@@ -33,6 +33,12 @@ func (a agentsForRuntime) AgentForRun(ctx context.Context, id string) (runtime.A
 	}, nil
 }
 
+// runsForAgents implementa agents.ActiveRuns. O runtime depende de agents e
+// é criado depois dele; serve preenche rt antes de aceitar requisições.
+type runsForAgents struct{ rt *runtime.Service }
+
+func (r *runsForAgents) AgentBusy(id string) bool { return r.rt != nil && r.rt.AgentBusy(id) }
+
 // agentsForConversations implementa conversations.AgentOwners.
 type agentsForConversations struct{ svc *agents.Service }
 
@@ -49,7 +55,8 @@ type runsForConversations struct{ rt *runtime.Service }
 
 func (r runsForConversations) Start(ctx context.Context, req conversations.RunRequest) (string, func() conversations.RunResult, error) {
 	run, err := r.rt.Start(ctx, runtime.StartRequest{
-		UserID: req.UserID, AgentID: req.AgentID, Prompt: req.Prompt, ResumeSessionID: req.ResumeSessionID, Topic: req.Topic,
+		UserID: req.UserID, AgentID: req.AgentID, Prompt: req.Prompt, ResumeSessionID: req.ResumeSessionID,
+		ResumeExecutor: req.ResumeExecutor, Topic: req.Topic,
 	})
 	if err != nil {
 		return "", nil, runtimeErr(err)
@@ -57,7 +64,7 @@ func (r runsForConversations) Start(ctx context.Context, req conversations.RunRe
 	wait := func() conversations.RunResult {
 		f := run.Result()
 		return conversations.RunResult{
-			Status: string(f.Status), SessionID: f.SessionID, Result: f.Result, Partial: f.Partial, Error: f.Error,
+			Status: string(f.Status), SessionID: f.SessionID, Executor: run.Executor(), Result: f.Result, Partial: f.Partial, Error: f.Error,
 			Model: f.Model, CLIVersion: f.CLIVersion, CostUSD: f.CostUSD, NumTurns: f.NumTurns, DurationMS: f.DurationMS,
 			Usage: conversations.Usage{
 				InputTokens: f.Usage.InputTokens, OutputTokens: f.Usage.OutputTokens,

@@ -2,6 +2,9 @@ package agents
 
 import "context"
 
+// ActiveRuns diz se um agente está executando (port para o runtime).
+type ActiveRuns interface{ AgentBusy(agentID string) bool }
+
 // Repository persiste agentes.
 type Repository interface {
 	Insert(ctx context.Context, a Agent) error // ErrNameConflict

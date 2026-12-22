@@ -247,6 +247,8 @@ func TestConversationEndToEnd(t *testing.T) {
 	h.call("POST", path+"/messages", `{"content":"`+long+`"}`, 202, nil)
 	for readWS(t, conn).Event.Kind != "text_delta" {
 	}
+	h.call("DELETE", "/api/agents/"+agent.ID, "", 409, nil) // apagaria a conversa e deixaria a execução sem controle
+	h.call("DELETE", path, "", 409, nil)
 	h.call("POST", path+"/cancel", "", 202, nil)
 	for {
 		if m := readWS(t, conn); m.Event.Kind == "run_finished" {

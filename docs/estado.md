@@ -22,3 +22,5 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 ## Pendências conhecidas
 
 - Sem política ainda, o executor real recusa qualquer ferramenta que precise de permissão (fail-closed).
+- WebSocket: uma rajada de mais de ~256 eventos sem pausa pode desconectar um cliente saudável (o ritmo real do modelo fica bem abaixo). Se aparecer, agrupar os deltas.
+- `GET /api/conversations/{id}` limita o número de mensagens (500), não o tamanho: conversas com mensagens enormes geram respostas grandes. A UI deve paginar com `limit`.
