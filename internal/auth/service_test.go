@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -104,6 +105,17 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) code() string { return hotp(f.enr.Secret, totpStep(f.clk.now()), totpDigits) }
 
+// wrongCode devolve um código bem formado que não vale agora: o segredo é
+// sorteado, e um valor fixo acertaria de vez em quando.
+func wrongCode(secret []byte, now time.Time) string {
+	for i := 0; ; i++ {
+		c := fmt.Sprintf("%06d", i)
+		if _, ok := verifyTOTP(secret, c, now, 0); !ok {
+			return c
+		}
+	}
+}
+
 func (f *fixture) login(user, pass, code string) (LoginResult, error) {
 	return f.svc.Login(context.Background(), LoginRequest{Username: user, Password: secret.New(pass), TOTP: code, IP: "10.0.0.1"})
 }
@@ -128,7 +140,7 @@ func TestCreateUser(t *testing.T) {
 		role     Role
 	}{
 		{"curta", hotp(enr.Secret, totpStep(f.clk.now()), 6), RoleMember},
-		{pw, "000000", RoleMember},
+		{pw, wrongCode(enr.Secret, f.clk.now()), RoleMember},
 		{pw, hotp(enr.Secret, totpStep(f.clk.now()), 6), "root"},
 	} {
 		if _, err := f.svc.CreateUser(ctx, enr, secret.New(tc.pw), tc.role, tc.code); err == nil {
@@ -252,7 +264,7 @@ func TestLoginFailuresAreGenericAndAudited(t *testing.T) {
 	}{
 		{"ninguem", pw, f.code(), "unknown_user"},
 		{"gabriel", "senha errada qualquer", f.code(), "bad_password"},
-		{"gabriel", pw, "000000", "bad_totp"},
+		{"gabriel", pw, wrongCode(f.enr.Secret, f.clk.now()), "bad_totp"},
 	}
 	for _, c := range cases {
 		_, err := f.login(c.user, c.pass, c.code)
