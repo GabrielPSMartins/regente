@@ -32,4 +32,5 @@ Opção 1.
 - (−) Um `cd` aprovado muda onde o próximo comando roda. A regra de comando não vê o diretório.
 - (−) A regra de domínio do WebFetch vale para a URL pedida. A documentação do CLI diz que ele não segue redirecionamento para outro host, exceto `www.`; não testamos.
 - (−) Tirar uma ferramenta do agente vale a partir da próxima execução. Para cortar na hora, crie uma regra `deny` ou cancele a execução.
+- (−) Se já houver no workspace um repositório git fora de uma pasta `.git` (`git init --bare x.git`), o agente pode alterar o `config` dele, e o git executaria. Criar um exige comando aprovado.
 - (−) Um processo aprovado que crie a própria sessão (`setsid`) sobrevive ao fim da execução.

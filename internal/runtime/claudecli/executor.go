@@ -212,7 +212,9 @@ func (e *Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runti
 		return fail(err.Error())
 	}
 
-	cmd := exec.CommandContext(ctx, e.bin, args...) //nolint:gosec // G204: binário fixado no New, argumentos em lista e validados por Args (regra 2)
+	pctx, kill := context.WithCancel(ctx) // separado de ctx: matar por saída inválida não é "cancelada"
+	defer kill()
+	cmd := exec.CommandContext(pctx, e.bin, args...) //nolint:gosec // G204: binário fixado no New, argumentos em lista e validados por Args (regra 2)
 	cmd.Dir = spec.Workspace
 	cmd.Env = e.env
 	cmd.Stdin = strings.NewReader(spec.Prompt) // nunca na linha de comando (/proc/<pid>/cmdline)
@@ -248,7 +250,7 @@ func (e *Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runti
 	parseErr := e.consume(stdout, p, emit)
 	if parseErr != nil {
 		// Saída inválida ou capacidade não autorizada: derruba o processo já.
-		_ = terminateGroup(cmd)
+		kill() // SIGTERM e, depois de killGrace, SIGKILL
 	}
 	waitErr := <-exited
 

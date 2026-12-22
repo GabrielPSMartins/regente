@@ -31,7 +31,7 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 | `feat/fase-4-policy` (sai da anterior) | aprovada em 1c964bf; os ajustes finais sugeridos na validação só passaram pelos testes | depois da anterior |
 | `spike/fase-4-permission-prompt` (sai da anterior) | só documentação, golden files e scripts de spike; ainda sem validador | depois da anterior |
 | `feat/fase-4-approvals` (8479186, sai da anterior) | aprovada em testes, segurança e desempenho | depois da anterior |
-| `feat/fase-4-tools` (sai da anterior) | em validação | depois da anterior |
+| `feat/fase-4-tools` (sai da anterior) | aprovada em d56cfa9 na 2ª rodada; o último ajuste (encerrar CLI que ignora SIGTERM) só passou pelos testes | depois da anterior |
 
 Os PRs dependem do `gh` (GitHub CLI) instalado e logado. Depois do último merge: subagente **qa** na `development` e, se aprovar, PR para a `main`.
 
@@ -46,3 +46,5 @@ Os PRs dependem do `gh` (GitHub CLI) instalado e logado. Depois do último merge
 - WebSocket: uma rajada de mais de ~256 eventos sem pausa pode desconectar um cliente saudável (o ritmo real do modelo fica bem abaixo). Se aparecer, agrupar os deltas.
 - `GET /api/conversations/{id}` limita o número de mensagens (500), não o tamanho: conversas com mensagens enormes geram respostas grandes. A UI deve paginar com `limit`.
 - Apagar um agente no mesmo instante em que uma mensagem é enviada a ele pode responder 500 no envio (a execução é cancelada). Resolver reservando o agente durante a exclusão.
+- Executor: uma linha escrita no stdout por um neto depois do `result` marca a execução como falha, e um leitor muito lento pode perder o fim da saída após o CLI sair.
+- Política: negar escrita dentro de repositórios git "bare" que já existam no workspace (ADR-021).

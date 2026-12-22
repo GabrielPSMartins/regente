@@ -56,6 +56,10 @@ func fakeClaude(mode string) int {
 		replay("multi.jsonl")
 	case "tool":
 		fakeToolCall()
+	case "stubborn": // saída inválida e ignora o SIGTERM
+		signal.Ignore(syscall.SIGTERM)
+		fmt.Println("isto não é json")
+		time.Sleep(time.Minute)
 	case "orphan": // termina normalmente, mas deixa um filho com o stdout aberto
 		c := exec.Command("setsid", "sleep", "20") //nolint:noctx // o teste mede se o executor espera por ele
 		c.Stdout = os.Stdout
@@ -258,6 +262,15 @@ func cancelAfterStart(t *testing.T, e *Executor) (runtime.RunFinished, time.Dura
 		t.Fatal("Execute não voltou após cancelar")
 	}
 	return runtime.RunFinished{}, 0
+}
+
+func TestRejectedOutputEscalatesToSIGKILL(t *testing.T) {
+	e, _ := newTestExecutor(t, "stubborn")
+	start := time.Now()
+	res := e.Execute(context.Background(), spec(t), (&executortest.Recorder{}).Emit)
+	if res.Status != runtime.StatusFailed || time.Since(start) > 10*time.Second {
+		t.Fatalf("%+v em %v", res, time.Since(start))
+	}
 }
 
 func TestOrphanHoldingStdoutDoesNotBlock(t *testing.T) {
