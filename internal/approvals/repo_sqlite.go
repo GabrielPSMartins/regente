@@ -27,9 +27,9 @@ func (r *SQLiteRepository) Insert(ctx context.Context, a Approval) error {
 	res, err := r.db.Write.ExecContext(ctx, `INSERT INTO approvals
 		(id, owner, agent_id, run_id, tool, input, reason, remember_scope, status, created_at, expires_at)
 		SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?
-		WHERE (SELECT COUNT(*) FROM approvals WHERE owner = ? AND status = 'pending') < ?`,
+		WHERE (SELECT COUNT(*) FROM approvals WHERE owner = ? AND status = 'pending' AND expires_at > ?) < ?`,
 		a.ID, a.OwnerID, a.AgentID, a.RunID, a.Tool, string(a.Input), a.Reason, a.RememberScope, ts(a.CreatedAt), ts(a.ExpiresAt),
-		a.OwnerID, MaxPending)
+		a.OwnerID, ts(a.CreatedAt), MaxPending) // vencido que não foi encerrado não ocupa vaga
 	if err != nil {
 		return err
 	}
@@ -55,9 +55,14 @@ func (r *SQLiteRepository) Get(ctx context.Context, id string) (Approval, error)
 
 // List devolve os mais novos primeiro, sem a entrada.
 func (r *SQLiteRepository) List(ctx context.Context, ownerID string, onlyPending bool, limit int) ([]Approval, error) {
-	rows, err := r.db.Read.QueryContext(ctx, `SELECT id, owner, agent_id, run_id, tool, '', reason, remember_scope, status,
-		created_at, expires_at, decided_at FROM approvals
-		WHERE owner = ? AND (NOT ? OR status = 'pending') ORDER BY created_at DESC, id LIMIT ?`, ownerID, onlyPending, limit)
+	// Duas consultas: um "OR" no WHERE impediria o índice parcial dos pendentes.
+	const cols = `SELECT id, owner, agent_id, run_id, tool, '', reason, remember_scope, status, created_at, expires_at, decided_at FROM approvals `
+	q, args := cols+`WHERE owner = ? ORDER BY created_at DESC, id LIMIT ?`, []any{ownerID, limit}
+	if onlyPending {
+		q, args = cols+`INDEXED BY approvals_pending WHERE owner = ? AND status = 'pending' AND expires_at > ? ORDER BY created_at DESC, id LIMIT ?`,
+			[]any{ownerID, ts(time.Now()), limit}
+	}
+	rows, err := r.db.Read.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

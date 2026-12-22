@@ -1,6 +1,6 @@
 # ADR-020: Fila de aprovações — quem pede espera, e o que não foi aprovado é negado
 
-- **Status:** Proposta (fila implementada; ainda não ligada ao executor)
+- **Status:** Proposta (implementada)
 - **Data:** 2026-12-22
 - **Decisores:** Gabriel, amigo
 
@@ -33,4 +33,7 @@ Opção 1 nas duas.
 - (+) Não há caminho em que a falta de resposta libere algo.
 - (−) O tempo de espera conta na duração máxima da execução (15 min por padrão).
 - (−) A entrada completa fica no banco, como as conversas. A auditoria guarda só a ferramenta e o id do pedido.
+- (−) O status guarda a resposta da pessoa. Se a execução for cancelada no mesmo instante, a ação não roda mesmo aprovada: o que de fato foi liberado está no evento `tool.authorize` da auditoria.
+- (−) Não há limpeza automática do histórico; apagar o agente apaga os pedidos dele.
+- (−) A UI precisa dizer por extenso quando "lembrar" vale para a ferramenta inteira (escopo vazio).
 - (−) A UI precisa mostrar a entrada inteira e deixar visíveis caracteres de controle e de direção de texto, que podem disfarçar um comando.

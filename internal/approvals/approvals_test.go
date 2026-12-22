@@ -261,6 +261,24 @@ func TestRequestLimits(t *testing.T) {
 	}
 }
 
+// Um pedido vencido que não pôde ser encerrado (banco fora na hora) não ocupa
+// vaga nem aparece como pendente.
+func TestStalePendingIsIgnored(t *testing.T) {
+	ctx := context.Background()
+	f := setup(ctx, t, time.Minute)
+	old := time.Now().Add(-time.Hour)
+	for range MaxPending {
+		if err := f.svc.repo.Insert(ctx, Approval{ID: newID(), OwnerID: "u1", AgentID: "a1", Tool: "Bash", Input: json.RawMessage(`{}`),
+			CreatedAt: old, ExpiresAt: old.Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, _ := f.ask(ctx, t, request())
+	if l, err := f.svc.List(ctx, "u1", true); err != nil || len(l) != 1 || l[0].ID != a.ID {
+		t.Fatalf("%+v %v", l, err)
+	}
+}
+
 // Decidir, expirar e cancelar ao mesmo tempo: só um vence, e a execução só
 // roda se o banco disser aprovado.
 func TestConcurrentOutcomes(t *testing.T) {
