@@ -279,7 +279,7 @@ func serve(ctx context.Context, args []string, e env) error {
 			log.Error("encerrar conversas", "err", err)
 		}
 	}()
-	conversations.NewHandler(convs, currentUserID, busStream{bus}, log).Register(mux, authHTTP.Protect)
+	conversations.NewHandler(convs, currentUserID, authHTTP.StillValid, busStream{bus}, log).Register(mux, authHTTP.Protect)
 
 	// CSRF, camada 1: recusa requisições cross-origin que mudam estado
 	// (Sec-Fetch-Site/Origin). As camadas 2 e 3 são o cookie SameSite=Strict

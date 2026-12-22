@@ -119,12 +119,13 @@ func (s *Service) delete(ctx context.Context, userID, id string) error {
 	if _, err := s.owned(ctx, userID, id); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	_, busy := s.active[id]
-	s.mu.Unlock()
-	if busy {
-		return ErrBusy
+	// Reserva a conversa enquanto apaga: um Send concorrente recebe ErrBusy
+	// em vez de iniciar uma execução numa conversa que está sumindo.
+	if err := s.reserve(id); err != nil {
+		return err
 	}
+	defer s.wg.Done()
+	defer s.unreserve(id)
 	return s.repo.DeleteConversation(ctx, id)
 }
 

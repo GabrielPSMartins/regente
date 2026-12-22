@@ -81,6 +81,21 @@ func (h *Handler) Protect(next http.Handler) http.Handler {
 	})
 }
 
+// StillValid confere de novo a sessão que Protect pôs no contexto. Serve a
+// conexões que sobrevivem à requisição (WebSocket). Na dúvida (erro no
+// banco), responde false: o cliente reconecta e passa por Protect.
+func (h *Handler) StillValid(ctx context.Context) bool {
+	a, ok := ctx.Value(ctxKey{}).(authed)
+	if !ok {
+		return false
+	}
+	valid, err := h.svc.SessionValid(ctx, a.token)
+	if err != nil && ctx.Err() == nil {
+		h.log.ErrorContext(ctx, "revalidar sessão", "err", err)
+	}
+	return valid && err == nil
+}
+
 // RequireAdmin deve vir depois de Protect.
 func RequireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

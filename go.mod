@@ -3,6 +3,7 @@ module github.com/GabrielPSMartins/regente
 go 1.27.5
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/crypto v0.60.0
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	github.com/coder/websocket v1.8.16 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect

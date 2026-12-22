@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,7 +370,10 @@ func TestHTTPAndWebSocket(t *testing.T) {
 		})
 	}
 	mux := http.NewServeMux()
-	NewHandler(f.svc, who, stream, slog.New(slog.DiscardHandler)).Register(mux, guard)
+	var revoked atomic.Bool
+	h := NewHandler(f.svc, who, func(context.Context) bool { return !revoked.Load() }, stream, slog.New(slog.DiscardHandler))
+	h.sessionCheck = 20 * time.Millisecond
+	h.Register(mux, guard)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -492,5 +496,56 @@ func TestHTTPAndWebSocket(t *testing.T) {
 	defer cancel()
 	if _, _, err := conn.Read(rctx); websocket.CloseStatus(err) != websocket.StatusMessageTooBig {
 		t.Fatalf("mensagem grande: %v", err)
+	}
+
+	// Sessão encerrada (logout) derruba o WebSocket já aberto.
+	conn2, _, err := dial(hdr("u1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn2.CloseNow() }()
+	write(conn2, `{"type":"subscribe","conversation_id":"`+c.ID+`"}`)
+	if o := read(conn2); o.Type != "subscribed" {
+		t.Fatalf("assinar de novo: %+v", o)
+	}
+	revoked.Store(true)
+	if _, _, err := conn2.Read(rctx); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("sessão encerrada deveria fechar o WebSocket: %v", err)
+	}
+}
+
+// blockingRepo segura o DeleteConversation para expor a corrida com Send.
+type blockingRepo struct {
+	Repository
+	entered, release chan struct{}
+}
+
+func (b blockingRepo) DeleteConversation(ctx context.Context, id string) error {
+	close(b.entered)
+	<-b.release
+	return b.Repository.DeleteConversation(ctx, id)
+}
+
+func TestDeleteReservesConversation(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	c, err := f.svc.Create(ctx, "u1", "ag-u1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := blockingRepo{Repository: f.svc.repo, entered: make(chan struct{}), release: make(chan struct{})}
+	f.svc.repo = br
+	done := make(chan error, 1)
+	go func() { done <- f.svc.Delete(ctx, "u1", c.ID) }()
+	<-br.entered
+	if _, _, err := f.svc.Send(ctx, "u1", c.ID, "oi"); !errors.Is(err, ErrBusy) {
+		t.Errorf("Send durante o Delete: %v", err)
+	}
+	close(br.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Send(ctx, "u1", c.ID, "oi"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Send depois do Delete: %v", err)
 	}
 }

@@ -188,6 +188,51 @@ func TestLoginSuccessAndSession(t *testing.T) {
 	}
 }
 
+func TestSessionValidDoesNotRenew(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	res, _ := f.login("gabriel", pw, f.code())
+	token := res.Token.Reveal()
+	valid := func(token string) bool {
+		t.Helper()
+		ok, err := f.svc.SessionValid(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !valid(token) || valid("") || valid("inventado") {
+		t.Fatal("validade inicial errada")
+	}
+	// Conferir perto do limite não desliza a janela: a sessão expira na hora certa.
+	f.clk.add(SessionIdle - time.Minute)
+	if !valid(token) {
+		t.Fatal("expirou antes do tempo")
+	}
+	f.clk.add(time.Minute)
+	if valid(token) {
+		t.Fatal("SessionValid renovou a sessão")
+	}
+
+	res, _ = f.login("gabriel", pw, f.code())
+	token = res.Token.Reveal()
+	if _, err := f.repo.db.Write.ExecContext(ctx, `UPDATE users SET disabled = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if valid(token) {
+		t.Fatal("sessão de usuário desativado continua válida")
+	}
+	if _, err := f.repo.db.Write.ExecContext(ctx, `UPDATE users SET disabled = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Logout(ctx, f.user, token); err != nil {
+		t.Fatal(err)
+	}
+	if valid(token) {
+		t.Fatal("sessão continua válida após logout")
+	}
+}
+
 func TestSessionMaxAge(t *testing.T) {
 	f := setup(t)
 	res, _ := f.login("gabriel", pw, f.code())

@@ -267,6 +267,30 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Identity, Ses
 	return u.Identity(), sess, nil
 }
 
+// SessionValid informa se a sessão do token ainda vale, sem renová-la:
+// conexões longas (WebSocket) conferem de tempos em tempos e não podem, só
+// por estarem abertas, adiar a expiração por inatividade.
+func (s *Service) SessionValid(ctx context.Context, token string) (bool, error) {
+	if token == "" {
+		return false, nil
+	}
+	sess, err := s.sessions.SessionByHash(ctx, hashToken(token))
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if sess.expired(s.now().UTC()) {
+		return false, nil
+	}
+	u, err := s.users.UserByID(ctx, sess.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && !u.Disabled, err
+}
+
 // Logout revoga a sessão do token.
 func (s *Service) Logout(ctx context.Context, id Identity, token string) error {
 	err := s.sessions.DeleteSession(ctx, hashToken(token))

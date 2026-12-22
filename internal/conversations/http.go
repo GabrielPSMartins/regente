@@ -21,23 +21,31 @@ const (
 	wsOutBuffer     = 256
 	wsWriteTimeout  = 10 * time.Second
 	wsPingInterval  = 30 * time.Second
+	wsSessionCheck  = 15 * time.Second // atraso máximo entre o logout e a queda do WebSocket
 	wsStatusTooSlow = websocket.StatusPolicyViolation
 )
 
 // Identity devolve o id do usuário autenticado da requisição.
 type Identity func(ctx context.Context) (userID string, ok bool)
 
+// SessionCheck informa se a sessão da requisição ainda vale (não foi
+// encerrada, não expirou, usuário ativo).
+type SessionCheck func(ctx context.Context) bool
+
 // Handler expõe conversas por HTTP e os eventos por WebSocket.
 type Handler struct {
 	svc    *Service
 	who    Identity
+	valid  SessionCheck
 	stream Stream
 	log    *slog.Logger
+
+	sessionCheck time.Duration // intervalo entre revalidações
 }
 
 // NewHandler cria o handler.
-func NewHandler(svc *Service, who Identity, stream Stream, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, who: who, stream: stream, log: log}
+func NewHandler(svc *Service, who Identity, valid SessionCheck, stream Stream, log *slog.Logger) *Handler {
+	return &Handler{svc: svc, who: who, valid: valid, stream: stream, log: log, sessionCheck: wsSessionCheck}
 }
 
 // Register registra as rotas. guard aplica sessão e CSRF; é obrigatório. O
@@ -295,6 +303,8 @@ func (s *wsSession) send(m wsOut) bool {
 func (s *wsSession) writer(ctx context.Context) {
 	ping := time.NewTicker(wsPingInterval)
 	defer ping.Stop()
+	check := time.NewTicker(s.h.sessionCheck)
+	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -308,6 +318,13 @@ func (s *wsSession) writer(ctx context.Context) {
 			err = s.conn.Write(wctx, websocket.MessageText, b)
 			cancel()
 			if err != nil {
+				s.cancel()
+				return
+			}
+		case <-check.C:
+			// Logout, expiração ou usuário desativado derrubam o WebSocket.
+			if !s.h.valid(ctx) {
+				_ = s.conn.Close(websocket.StatusPolicyViolation, "sessão encerrada")
 				s.cancel()
 				return
 			}
