@@ -90,6 +90,7 @@ type Service struct {
 	agents  AgentSource
 	runners RunnerRegistry
 	usage   UsageGate
+	perms   Permissions
 	pub     Publisher
 	audit   auditlog.Logger
 	log     *slog.Logger
@@ -103,12 +104,12 @@ type Service struct {
 }
 
 // NewService cria o serviço.
-func NewService(cfg Config, agents AgentSource, runners RunnerRegistry, usage UsageGate, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
+func NewService(cfg Config, agents AgentSource, runners RunnerRegistry, usage UsageGate, perms Permissions, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
 	if cfg.MaxConcurrentPerUser <= 0 {
 		cfg.MaxConcurrentPerUser = 2
 	}
 	return &Service{
-		cfg: cfg, agents: agents, runners: runners, usage: usage, pub: pub, audit: audit, log: log, now: time.Now,
+		cfg: cfg, agents: agents, runners: runners, usage: usage, perms: perms, pub: pub, audit: audit, log: log, now: time.Now,
 		runs: map[string]*Run{}, perUser: map[string]int{},
 	}
 }
@@ -193,7 +194,7 @@ func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec,
 	spec := RunSpec{
 		RunID: run.ID, AgentID: a.ID, OwnerID: a.Owner, Model: a.Model, Effort: a.Effort,
 		Instructions: a.Instructions, Prompt: req.Prompt, ResumeSessionID: req.ResumeSessionID,
-		MaxTurns: a.MaxTurns, Workspace: ws,
+		MaxTurns: a.MaxTurns, Workspace: ws, Tools: a.Tools,
 	}
 	return run, spec, a.MaxDuration, nil
 }
@@ -202,12 +203,19 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	defer s.wg.Done()
 	defer cancel()
 
-	seq := 0
 	var (
+		mu      sync.Mutex // os avisos de aprovação chegam de outras goroutines
+		seq     int
+		ended   bool
 		started RunStarted
 		text    strings.Builder // texto recebido, para guardar resposta parcial (ADR-016)
 	)
 	emit := func(ev Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ended {
+			return // nada sai depois do run_finished
+		}
 		switch ev.Kind {
 		case KindRunFinished:
 			return // só o serviço publica o fim (contrato do executor)
@@ -229,7 +237,13 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 		s.publish(run, ev)
 	}
 
+	if len(spec.Tools) > 0 {
+		spec.Authorize = s.authorizer(run, spec, emit)
+	}
 	res := s.runExecutor(ctx, run.exec, spec, emit)
+	mu.Lock()
+	ended = true
+	mu.Unlock()
 	if res.Status == StatusCancelled && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		res.Status = StatusTimeout
 	}

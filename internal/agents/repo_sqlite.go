@@ -20,12 +20,12 @@ func NewSQLiteRepository(d *db.DB) *SQLiteRepository { return &SQLiteRepository{
 
 const (
 	timeLayout = "2006-01-02T15:04:05.000000000Z"
-	cols       = `id, owner, name, description, model, effort, instructions, max_turns, max_duration_s, created_at, updated_at`
+	cols       = `id, owner, name, description, model, effort, instructions, tools, max_turns, max_duration_s, created_at, updated_at`
 )
 
 func args(a Agent) []any {
 	return []any{
-		a.ID, a.Owner, a.Name, a.Description, a.Model, a.Effort, a.Instructions, a.MaxTurns,
+		a.ID, a.Owner, a.Name, a.Description, a.Model, a.Effort, a.Instructions, strings.Join(a.Tools, ","), a.MaxTurns,
 		int64(a.MaxDuration / time.Second), a.CreatedAt.UTC().Format(timeLayout), a.UpdatedAt.UTC().Format(timeLayout),
 	}
 }
@@ -39,15 +39,15 @@ func conflict(err error) error {
 
 // Insert grava um agente novo.
 func (r *SQLiteRepository) Insert(ctx context.Context, a Agent) error {
-	_, err := r.db.Write.ExecContext(ctx, `INSERT INTO agents (`+cols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args(a)...)
+	_, err := r.db.Write.ExecContext(ctx, `INSERT INTO agents (`+cols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args(a)...)
 	return conflict(err)
 }
 
 // Update substitui os campos editáveis.
 func (r *SQLiteRepository) Update(ctx context.Context, a Agent) error {
 	res, err := r.db.Write.ExecContext(ctx, `UPDATE agents SET name = ?, description = ?, model = ?, effort = ?,
-		instructions = ?, max_turns = ?, max_duration_s = ?, updated_at = ? WHERE id = ?`,
-		a.Name, a.Description, a.Model, a.Effort, a.Instructions, a.MaxTurns, int64(a.MaxDuration/time.Second),
+		instructions = ?, tools = ?, max_turns = ?, max_duration_s = ?, updated_at = ? WHERE id = ?`,
+		a.Name, a.Description, a.Model, a.Effort, a.Instructions, strings.Join(a.Tools, ","), a.MaxTurns, int64(a.MaxDuration/time.Second),
 		a.UpdatedAt.UTC().Format(timeLayout), a.ID)
 	if err = conflict(err); err != nil {
 		return err
@@ -97,11 +97,13 @@ func scanAll(rows *sql.Rows) ([]Agent, error) {
 			a        Agent
 			dur      int64
 			cat, uat string
+			tools    string
 		)
-		if err := rows.Scan(&a.ID, &a.Owner, &a.Name, &a.Description, &a.Model, &a.Effort, &a.Instructions,
+		if err := rows.Scan(&a.ID, &a.Owner, &a.Name, &a.Description, &a.Model, &a.Effort, &a.Instructions, &tools,
 			&a.MaxTurns, &dur, &cat, &uat); err != nil {
 			return nil, err
 		}
+		a.Tools = strings.FieldsFunc(tools, func(r rune) bool { return r == ',' }) // vazio vira lista vazia
 		a.MaxDuration = time.Duration(dur) * time.Second
 		var err1, err2 error
 		a.CreatedAt, err1 = time.Parse(timeLayout, cat)

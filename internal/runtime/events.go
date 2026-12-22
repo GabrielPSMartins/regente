@@ -14,6 +14,7 @@ const (
 	KindToolCallStarted  Kind = "tool_call_started"  // o modelo pediu uma ferramenta
 	KindToolCallFinished Kind = "tool_call_finished" // resultado (ou erro) da ferramenta
 	KindPermissionDenied Kind = "permission_denied"  // ação negada (política ou fail-closed)
+	KindApproval         Kind = "approval"           // uma ação espera (ou deixou de esperar) uma pessoa
 	KindRateLimit        Kind = "rate_limit"         // utilização das janelas da assinatura
 	KindRunFinished      Kind = "run_finished"       // último evento, sempre exatamente um
 )
@@ -26,12 +27,13 @@ type Event struct {
 	Time  time.Time `json:"ts"`
 	Kind  Kind      `json:"kind"`
 
-	Started   *RunStarted  `json:"started,omitempty"`
-	Text      string       `json:"text,omitempty"`
-	Tool      *ToolCall    `json:"tool,omitempty"`
-	Denied    *Denial      `json:"denied,omitempty"`
-	RateLimit *RateLimit   `json:"rate_limit,omitempty"`
-	Finished  *RunFinished `json:"finished,omitempty"`
+	Started   *RunStarted   `json:"started,omitempty"`
+	Text      string        `json:"text,omitempty"`
+	Tool      *ToolCall     `json:"tool,omitempty"`
+	Denied    *Denial       `json:"denied,omitempty"`
+	Approval  *ApprovalInfo `json:"approval,omitempty"`
+	RateLimit *RateLimit    `json:"rate_limit,omitempty"`
+	Finished  *RunFinished  `json:"finished,omitempty"`
 }
 
 // RunStarted descreve a sessão aberta pelo executor.
@@ -55,6 +57,15 @@ type ToolCall struct {
 type Denial struct {
 	Tool   string `json:"tool"`
 	Reason string `json:"reason"`
+}
+
+// ApprovalInfo avisa sobre um pedido de aprovação. Os detalhes ficam na API
+// de aprovações: o evento não carrega a entrada da ferramenta.
+type ApprovalInfo struct {
+	ID        string    `json:"id"`
+	Tool      string    `json:"tool"`
+	Status    string    `json:"status"` // pending, approved, denied, expired ou cancelled
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // RateLimit é a utilização da assinatura informada pelo CLI (0 a 1).

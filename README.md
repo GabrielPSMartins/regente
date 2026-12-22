@@ -113,11 +113,11 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | `GET /healthz`, `GET /readyz` | saúde do processo e do banco |
 | `POST /api/auth/login` | `{username, password, totp}` → cookie de sessão + `csrf_token` |
 | 🔒 `POST /api/auth/logout` · `GET /api/auth/me` | encerra a sessão · quem sou eu |
-| 🔒 `GET/POST /api/agents` · `GET/PUT/DELETE /api/agents/{id}` | cadastro dos seus agentes |
+| 🔒 `GET/POST /api/agents` · `GET/PUT/DELETE /api/agents/{id}` | cadastro dos seus agentes; `tools` lista as ferramentas que ele pode pedir (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `WebFetch`; vazio = só conversa) |
 | 🔒 `GET/POST /api/conversations` · `GET/DELETE /api/conversations/{id}?after=&limit=` | suas conversas · mensagens paginadas |
 | 🔒 `POST /api/conversations/{id}/messages` | `{content}` → 202 com `run_id`; a resposta chega pelo `/ws` |
 | 🔒 `POST /api/conversations/{id}/cancel` | interrompe a resposta; o texto parcial fica gravado |
-| 🔒 `GET /ws` | WebSocket: eventos das conversas assinadas |
+| 🔒 `GET /ws` | WebSocket: eventos das conversas assinadas, inclusive pedidos de aprovação (`approval`) |
 | 🔒 `GET /api/usage?month=AAAA-MM` | seu consumo no mês (UTC), por agente, e as janelas da assinatura |
 | 🔒 `GET/PUT /api/budgets` · `DELETE /api/budgets?agent_id=` | limites mensais: `{agent_id?, monthly_usd}`; sem `agent_id` = total da pessoa |
 | 🔒 `GET/PUT /api/agents/{id}/policy` | lê o nível e as regras · troca o nível (`{level}`: `ask` ou `workspace`) |

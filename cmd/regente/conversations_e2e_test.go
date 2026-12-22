@@ -23,13 +23,16 @@ type hub struct {
 }
 
 // startHub cadastra "gabriel", sobe o serve com ele como runner e faz login.
-func startHub(t *testing.T) *hub {
+func startHub(t *testing.T, extra ...string) *hub {
 	t.Helper()
 	const pw = "senha comprida de teste" //nolint:gosec // G101: senha fictícia de teste
 	vars := map[string]string{
 		"REGENTE_DATA_DIR": filepath.Join(t.TempDir(), "dados"), "REGENTE_ADDR": freeAddr(t),
 		"REGENTE_KEY_SOURCE": "file", "REGENTE_KEY_FILE": filepath.Join(t.TempDir(), "cfg", "master.key"),
 		"REGENTE_RUNNER_USER": "gabriel",
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		vars[extra[i]] = extra[i+1]
 	}
 	e, out, errb := testEnv(vars)
 	var uri string

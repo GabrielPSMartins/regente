@@ -220,13 +220,7 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 
 	switch a.kind {
 	case kindRead, kindSearch, kindWrite:
-		key := "file_path"
-		switch {
-		case a.kind == kindSearch:
-			key = "path"
-		case tool == "NotebookEdit":
-			key = "notebook_path"
-		}
+		key := pathKey(tool)
 		p, ok := str(key)
 		if !ok {
 			if _, present := in[key]; a.kind != kindSearch || present {
@@ -300,6 +294,21 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 	case kindMCP, kindUnknown:
 	}
 	return a, ""
+}
+
+// pathKey é o campo da entrada que guarda o caminho; vazio se não há.
+func pathKey(tool string) string {
+	switch kindOf(tool) {
+	case kindRead, kindWrite:
+		if tool == "NotebookEdit" {
+			return "notebook_path"
+		}
+		return "file_path"
+	case kindSearch:
+		return "path"
+	case kindCommand, kindWeb, kindMCP, kindUnknown:
+	}
+	return ""
 }
 
 // suspicious recusa caminhos que o CLI pode ler diferente de nós: ".." depois

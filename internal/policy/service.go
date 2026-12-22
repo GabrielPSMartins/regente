@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
@@ -33,6 +34,53 @@ func (s *Service) Decide(ctx context.Context, agentID, tool string, input json.R
 		return Verdict{Decision: Deny, Reason: "erro ao ler a política"}, err
 	}
 	return p.decide(tool, input, func(path string) (string, error) { return s.ws.Resolve(agentID, path) }), nil
+}
+
+// Check é Decide para uma chamada real: devolve também a entrada que deve ser
+// executada no lugar da original, com o caminho absoluto já resolvido. Assim o
+// CLI usa exatamente o que foi avaliado, sem reinterpretar o texto do modelo.
+func (s *Service) Check(ctx context.Context, agentID, tool string, input json.RawMessage) (Verdict, json.RawMessage, error) {
+	v, err := s.Decide(ctx, agentID, tool, input)
+	if err != nil || v.Decision == Deny {
+		return v, nil, err
+	}
+	fixed, err := s.pin(agentID, tool, input)
+	if err != nil {
+		return Verdict{Decision: Deny, Reason: "caminho fora do workspace"}, nil, nil //nolint:nilerr // o caminho mudou desde o Decide: nega
+	}
+	// Avalia o que vai de fato rodar, não o que foi pedido.
+	v, err = s.Decide(ctx, agentID, tool, fixed)
+	return v, fixed, err
+}
+
+// pin reescreve a entrada: caminho absoluto resolvido e sem chaves repetidas.
+func (s *Service) pin(agentID, tool string, input json.RawMessage) (json.RawMessage, error) {
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(input, &in); err != nil {
+		return nil, err
+	}
+	key := pathKey(tool)
+	if key == "" {
+		return json.Marshal(in)
+	}
+	p := "."
+	if raw, ok := in[key]; ok {
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+	}
+	rel, err := s.ws.Resolve(agentID, p)
+	if err != nil {
+		return nil, err
+	}
+	root, err := s.ws.Root(agentID)
+	if err != nil {
+		return nil, err
+	}
+	if in[key], err = json.Marshal(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+		return nil, err
+	}
+	return json.Marshal(in)
 }
 
 // Suggest devolve o escopo da regra allow que liberaria esta ação daqui em

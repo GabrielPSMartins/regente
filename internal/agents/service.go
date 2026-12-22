@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
@@ -107,6 +108,7 @@ func diff(a, b Agent) map[string]string {
 	set("name", a.Name, b.Name)
 	set("model", a.Model, b.Model)
 	set("effort", a.Effort, b.Effort)
+	set("tools", strings.Join(a.Tools, ","), strings.Join(b.Tools, ","))
 	set("max_turns", fmt.Sprint(a.MaxTurns), fmt.Sprint(b.MaxTurns))
 	set("max_duration", a.MaxDuration.String(), b.MaxDuration.String())
 	if a.Description != b.Description {

@@ -3,6 +3,7 @@ package claudecli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +32,7 @@ const DefaultKillGrace = 5 * time.Second
 // lido como flag. O módulo agents já valida; aqui é defesa em profundidade.
 var (
 	modelArg   = regexp.MustCompile(`^(fable|opus|sonnet|haiku|claude-[a-z0-9][a-z0-9.-]{2,62})$`)
+	toolArg    = regexp.MustCompile(`^[A-Z][A-Za-z]{1,40}$`)
 	sessionArg = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
@@ -46,6 +49,7 @@ func validEffort(e string) bool {
 // próprio login a partir do HOME.
 type Executor struct {
 	bin       string
+	selfBin   string
 	env       []string
 	tmpDir    string
 	killGrace time.Duration
@@ -57,6 +61,7 @@ var _ runtime.AgentExecutor = (*Executor)(nil)
 // Options configuram o Executor.
 type Options struct {
 	Bin       string              // caminho absoluto do claude (vazio: procura no PATH)
+	SelfBin   string              // binário do Regente, que o CLI inicia como aprovador
 	Getenv    func(string) string // fonte do HOME, PATH e LANG repassados
 	TmpDir    string              // onde ficam os arquivos temporários de instruções (0700)
 	KillGrace time.Duration
@@ -86,13 +91,18 @@ func New(o Options) (*Executor, error) {
 	if o.KillGrace <= 0 {
 		o.KillGrace = DefaultKillGrace
 	}
-	return &Executor{bin: bin, env: cleanEnv(o.Getenv), tmpDir: o.TmpDir, killGrace: o.KillGrace, log: o.Log}, nil
+	return &Executor{bin: bin, selfBin: o.SelfBin, env: cleanEnv(o.Getenv), tmpDir: o.TmpDir, killGrace: o.KillGrace, log: o.Log}, nil
 }
 
 // cleanEnv monta o ambiente do processo a partir de uma allowlist (regra 2).
 // Nada de ANTHROPIC_API_KEY, tokens ou variáveis do Regente.
 func cleanEnv(getenv func(string) string) []string {
-	env := []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"}
+	env := []string{
+		"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+		// O git não pode aceitar o próprio workspace como repositório "bare":
+		// o config dele executa programas até com `git status` (ADR-019).
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.bareRepository", "GIT_CONFIG_VALUE_0=explicit",
+	}
 	for _, k := range []string{"HOME", "PATH", "LANG"} {
 		if v := getenv(k); v != "" {
 			env = append(env, k+"="+v)
@@ -105,9 +115,11 @@ func cleanEnv(getenv func(string) string) []string {
 func (*Executor) Name() string { return "claudecli" }
 
 // Args monta a linha de comando (sem o prompt, que vai por stdin). Invocação
-// validada no spike (docs/spikes/claudecli.md §11): chat sem ferramentas,
-// modo restrito, sem MCP e sem memória.
-func Args(spec runtime.RunSpec, instructionsFile string) ([]string, error) {
+// validada no spike (docs/spikes/claudecli.md §11 e §12): modo restrito e sem
+// memória. Sem ferramentas, também sem MCP; com elas, mcpConfig aponta para o
+// aprovador e toda ferramenta entra em permissions.ask, senão leituras e
+// comandos "seguros" rodariam sem consultar a política.
+func Args(spec runtime.RunSpec, instructionsFile, mcpConfig string) ([]string, error) {
 	var bad []string
 	if !modelArg.MatchString(spec.Model) {
 		bad = append(bad, "modelo")
@@ -121,18 +133,28 @@ func Args(spec runtime.RunSpec, instructionsFile string) ([]string, error) {
 	if spec.MaxTurns < 0 || spec.MaxTurns > 100 {
 		bad = append(bad, "max_turns")
 	}
+	if slices.ContainsFunc(spec.Tools, func(t string) bool { return !toolArg.MatchString(t) }) || (len(spec.Tools) > 0) != (mcpConfig != "") {
+		bad = append(bad, "ferramentas")
+	}
 	if len(bad) > 0 {
 		return nil, fmt.Errorf("claudecli: argumentos inválidos: %s", strings.Join(bad, ", "))
 	}
 	args := []string{
 		"-p",
 		"--output-format", "stream-json", "--verbose", "--include-partial-messages",
-		"--restricted",
-		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
-		"--tools", "",
-		"--permission-prompts", "none",
-		"--settings", `{"autoMemoryEnabled":false}`,
+		"--restricted", "--strict-mcp-config",
 		"--model", spec.Model,
+	}
+	if len(spec.Tools) == 0 {
+		args = append(args, "--mcp-config", `{"mcpServers":{}}`, "--tools", "", "--permission-prompts", "none",
+			"--settings", `{"autoMemoryEnabled":false}`)
+	} else {
+		settings, err := json.Marshal(map[string]any{"autoMemoryEnabled": false, "permissions": map[string]any{"ask": spec.Tools}})
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, "--mcp-config", mcpConfig, "--tools", strings.Join(spec.Tools, ","),
+			"--permission-prompt-tool", permissionTool, "--settings", string(settings))
 	}
 	if spec.Effort != "" {
 		args = append(args, "--effort", spec.Effort)
@@ -149,9 +171,17 @@ func Args(spec runtime.RunSpec, instructionsFile string) ([]string, error) {
 	return args, nil
 }
 
-// Expect é o que o system/init pode conter nesta fase: nada.
-func expectFor(runtime.RunSpec) *Expectation {
-	return &Expectation{Tools: []string{}, MCPServers: []string{}}
+// expectFor é o que o system/init pode conter: só o que foi pedido.
+func expectFor(spec runtime.RunSpec) *Expectation {
+	x := &Expectation{Tools: append([]string{}, spec.Tools...), MCPServers: []string{}}
+	if len(spec.Tools) > 0 {
+		x.MCPServers = append(x.MCPServers, mcpServerName)
+		x.Tools = append(x.Tools, permissionTool)
+	}
+	if slices.Contains(spec.Tools, "Bash") {
+		x.Tools = append(x.Tools, "Yield") // o CLI acrescenta junto com o Bash; só espera tarefas em segundo plano
+	}
+	return x
 }
 
 // Execute implementa runtime.AgentExecutor.
@@ -167,7 +197,17 @@ func (e *Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runti
 		return fail("não foi possível preparar as instruções do agente")
 	}
 	defer cleanup()
-	args, err := Args(spec, instr)
+	mcpConfig := ""
+	if len(spec.Tools) > 0 {
+		br, err := e.startBridge(ctx, spec.Authorize)
+		if err != nil {
+			e.log.ErrorContext(ctx, "claudecli: aprovador", "run_id", spec.RunID, "err", err)
+			return fail("não foi possível preparar as permissões do agente")
+		}
+		defer br.close()
+		mcpConfig = br.config
+	}
+	args, err := Args(spec, instr, mcpConfig)
 	if err != nil {
 		return fail(err.Error())
 	}

@@ -54,6 +54,8 @@ func fakeClaude(mode string) int {
 		replay("basic.jsonl")
 	case "multi":
 		replay("multi.jsonl")
+	case "tool":
+		fakeToolCall()
 	case "garbage":
 		fmt.Println("isto não é json")
 		time.Sleep(time.Minute) // o executor deve matar
@@ -178,7 +180,7 @@ func TestExecuteBasic(t *testing.T) {
 
 func TestArgs(t *testing.T) {
 	s := runtime.RunSpec{Model: "opus", Effort: "high", MaxTurns: 7, ResumeSessionID: "8ad2211f-03a7-4dc2-ab11-69e89c889fff"}
-	args, err := Args(s, "/tmp/i.md")
+	args, err := Args(s, "/tmp/i.md", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +203,7 @@ func TestArgs(t *testing.T) {
 		{Model: "--dangerously-skip-permissions"}, {Model: "opus", Effort: "-x"},
 		{Model: "opus", ResumeSessionID: "--fork-session"}, {Model: "opus", MaxTurns: 1000},
 	} {
-		if _, err := Args(bad, ""); err == nil {
+		if _, err := Args(bad, "", ""); err == nil {
 			t.Errorf("aceitou %+v", bad)
 		}
 	}

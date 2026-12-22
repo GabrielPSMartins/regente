@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 const (
 	CmdFail  = "/fail"  // termina com StatusFailed
 	CmdSlow  = "/slow"  // demora (útil para testar cancelamento)
-	CmdTool  = "/tool"  // simula uma ferramenta negada (fail-closed da Fase 3)
+	CmdTool  = "/tool"  // "/tool Bash {...}" pede autorização de verdade e finge executar; sozinho, simula uma negação
 	CmdPanic = "/panic" // entra em panic (o serviço deve isolar)
 )
 
@@ -58,6 +59,18 @@ func (e Executor) Execute(ctx context.Context, spec runtime.RunSpec, emit runtim
 		return finish(runtime.StatusFailed, "", "falha simulada")
 	case strings.HasPrefix(prompt, CmdSlow):
 		delay = max(delay, 50*time.Millisecond)
+	case strings.HasPrefix(prompt, CmdTool+" ") && spec.Authorize != nil:
+		name, input, _ := strings.Cut(strings.TrimPrefix(prompt, CmdTool+" "), " ")
+		emit(runtime.Event{Kind: runtime.KindToolCallStarted, Tool: &runtime.ToolCall{ID: "toolu_fake", Name: name, Input: input}})
+		p := spec.Authorize(ctx, name, json.RawMessage(input))
+		if ctx.Err() != nil {
+			return finish(runtime.StatusCancelled, "", "")
+		}
+		prompt = "negado: " + p.Reason
+		if p.Allow {
+			prompt = "executaria " + name + " " + string(p.Input)
+		}
+		emit(runtime.Event{Kind: runtime.KindToolCallFinished, Tool: &runtime.ToolCall{ID: "toolu_fake", Name: name, Output: prompt, IsError: !p.Allow}})
 	case strings.HasPrefix(prompt, CmdTool):
 		emit(runtime.Event{Kind: runtime.KindToolCallStarted, Tool: &runtime.ToolCall{ID: "toolu_fake", Name: "Write", Input: `{"file_path":"x.txt"}`}})
 		emit(runtime.Event{Kind: runtime.KindPermissionDenied, Denied: &runtime.Denial{Tool: "Write", Reason: "sem aprovador nesta fase (fail-closed)"}})

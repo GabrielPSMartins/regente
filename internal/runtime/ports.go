@@ -17,7 +17,13 @@ type RunSpec struct {
 	Prompt          string
 	ResumeSessionID string // vazio = conversa nova
 	MaxTurns        int
-	Workspace       string // diretório absoluto, já criado (0700)
+	Workspace       string   // diretório absoluto, já criado (0700)
+	Tools           []string // ferramentas disponíveis; vazio = só conversa
+	// Authorize decide cada chamada de ferramenta; pode bloquear até uma pessoa
+	// responder. O executor não roda nada sem Allow, e executa Input no lugar
+	// da entrada original. Pode ser chamada de várias goroutines, mas nunca
+	// depois de Execute voltar.
+	Authorize Authorize
 }
 
 // Emit recebe os eventos do executor, em ordem e da mesma goroutine. O
@@ -44,6 +50,7 @@ type AgentInfo struct {
 	Model        string
 	Effort       string
 	Instructions string
+	Tools        []string
 	MaxTurns     int
 	MaxDuration  time.Duration
 }

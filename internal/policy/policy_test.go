@@ -37,7 +37,7 @@ func workspace(t *testing.T) DirWorkspaces {
 			t.Fatal(err)
 		}
 	}
-	return DirWorkspaces{Root: root}
+	return DirWorkspaces{Dir: root}
 }
 
 func input(t *testing.T, kv ...string) json.RawMessage {
@@ -56,7 +56,7 @@ func input(t *testing.T, kv ...string) json.RawMessage {
 func TestDecide(t *testing.T) {
 	ws := workspace(t)
 	resolve := func(p string) (string, error) { return ws.Resolve("a1", p) }
-	abs := filepath.Join(ws.Root, "a1", "src", "x.go")
+	abs := filepath.Join(ws.Dir, "a1", "src", "x.go")
 	file := func(p string) json.RawMessage { return input(t, "file_path", p) }
 	cmd := func(c string) json.RawMessage { return input(t, "command", c) }
 	rule := func(tool, scope string, d Decision) Rule {
@@ -95,7 +95,7 @@ func TestDecide(t *testing.T) {
 		// Travas fixas: nem regra liberando tudo afrouxa.
 		{"sobe diretório", LevelWorkspace, allowAll, "Read", file("../segredos/x"), Deny},
 		{"absoluto de fora", LevelWorkspace, allowAll, "Read", file("/etc/passwd"), Deny},
-		{"prefixo parecido", LevelWorkspace, allowAll, "Read", file(filepath.Join(ws.Root, "a10", "x")), Deny},
+		{"prefixo parecido", LevelWorkspace, allowAll, "Read", file(filepath.Join(ws.Dir, "a10", "x")), Deny},
 		{"link para fora", LevelWorkspace, allowAll, "Read", file("fora/x"), Deny},
 		{"link quebrado para fora", LevelWorkspace, allowAll, "Write", file("quebrado"), Deny},
 		{"home", LevelWorkspace, allowAll, "Read", file("~/.ssh/id"), Deny},
@@ -228,6 +228,43 @@ func TestSuggest(t *testing.T) {
 	}
 }
 
+// Check devolve o que deve rodar: caminho real e absoluto, sem chave repetida.
+func TestCheckPinsInput(t *testing.T) {
+	ws := workspace(t)
+	root, err := ws.Root("a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(fixedPolicy{Level: LevelWorkspace}, nil, ws, nil, nil)
+	for _, tc := range []struct{ name, tool, in, want string }{
+		{"relativo", "Read", `{"file_path":"src/x","limit":3}`, `{"file_path":"` + root + `/src/x","limit":3}`},
+		{"link vira destino", "Write", `{"file_path":"dentro/x","content":"a"}`, `{"content":"a","file_path":"` + root + `/src/x"}`},
+		{"busca sem caminho", "Grep", `{"pattern":"x"}`, `{"path":"` + root + `","pattern":"x"}`},
+		{"chave repetida", "Read", `{"file_path":"/etc/passwd","file_path":"src/x"}`, `{"file_path":"` + root + `/src/x"}`},
+		{"comando", "Bash", `{"command":"ls","timeout":12345678901234567890}`, `{"command":"ls","timeout":12345678901234567890}`},
+		{"fora", "Read", `{"file_path":"/etc/passwd"}`, ""},
+	} {
+		v, got, err := svc.Check(context.Background(), "a1", tc.tool, json.RawMessage(tc.in))
+		if err != nil || string(got) != tc.want || (v.Decision == Deny) != (tc.want == "") {
+			t.Errorf("%s: %+v %s %v", tc.name, v, got, err)
+			continue
+		}
+		if tc.want == "" {
+			continue
+		}
+		if _, again, _ := svc.Check(context.Background(), "a1", tc.tool, got); string(again) != tc.want {
+			t.Errorf("%s: a segunda checagem mudou a entrada: %s", tc.name, again)
+		}
+	}
+}
+
+type fixedPolicy Policy
+
+func (p fixedPolicy) Policy(context.Context, string) (Policy, error)         { return Policy(p), nil }
+func (fixedPolicy) SetLevel(context.Context, string, Level, time.Time) error { return nil }
+func (fixedPolicy) AddRule(context.Context, Rule) error                      { return nil }
+func (fixedPolicy) DeleteRule(context.Context, string, string) error         { return nil }
+
 func TestRuleValidation(t *testing.T) {
 	for _, r := range []Rule{
 		{Tool: "Bash", Decision: "talvez"}, {Tool: "", Decision: Allow}, {Tool: "*", Decision: Allow}, {Tool: "Task", Decision: Allow},
@@ -269,7 +306,7 @@ func FuzzDecide(f *testing.F) {
 	f.Add("Read", `{"file_path":"../../etc/passwd"}`)
 	f.Add("Glob", `{"pattern":"{a,b}/**"}`)
 	f.Add("Grep", `{"pattern":"x","path":"a/../b"}`)
-	ws := DirWorkspaces{Root: f.TempDir()}
+	ws := DirWorkspaces{Dir: f.TempDir()}
 	p := Policy{Level: LevelWorkspace, Rules: []Rule{{Tool: "Bash", Decision: Allow}}}
 	f.Fuzz(func(t *testing.T, tool, in string) {
 		v := p.decide(tool, json.RawMessage(in), func(p string) (string, error) { return ws.Resolve("a1", p) })

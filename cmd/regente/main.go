@@ -111,6 +111,16 @@ func run(ctx context.Context, args []string, e env) int {
 			_, _ = fmt.Fprintln(e.stderr, "regente:", err)
 			return exitError
 		}
+	case "mcp":
+		switch err := mcpCommand(ctx, rest, e); {
+		case err == nil:
+			return exitOK
+		case errors.Is(err, errUsage):
+			return exitUsage
+		default:
+			_, _ = fmt.Fprintln(e.stderr, "regente:", err)
+			return exitError
+		}
 	case "version":
 		_, _ = fmt.Fprintln(e.stdout, version())
 		return exitOK
@@ -258,7 +268,7 @@ func serve(ctx context.Context, args []string, e env) error {
 	agents.NewHandler(agentsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
 	policySvc := policy.NewService(policy.NewSQLiteRepository(c.db), agentsForPolicy{agentsSvc},
-		policy.DirWorkspaces{Root: cfg.WorkspacesDir()}, c.audit, log)
+		policy.DirWorkspaces{Dir: cfg.WorkspacesDir()}, c.audit, log)
 	policy.NewHandler(policySvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
 	approvalsSvc := approvals.NewService(approvals.NewSQLiteRepository(c.db), rulesForApprovals{policySvc},
@@ -278,7 +288,8 @@ func serve(ctx context.Context, args []string, e env) error {
 	usage := budget.NewService(budget.NewSQLiteRepository(c.db), agentsForBudget{agentsSvc}, c.audit, cfg.MaxWindowUsage, log)
 	budget.NewHandler(usage, currentUserID, log).Register(mux, authHTTP.Protect)
 	rt := runtime.NewService(runtime.Config{MaxConcurrentPerUser: cfg.MaxRuns, WorkspaceRoot: cfg.WorkspacesDir()},
-		agentsForRuntime{agentsSvc}, runner, budgetForRuntime{usage}, bus, c.audit, log)
+		agentsForRuntime{agentsSvc}, runner, budgetForRuntime{usage},
+		runtime.Permissions{Policy: policyForRuntime{policySvc}, Approver: approvalsForRuntime{approvalsSvc}}, bus, c.audit, log)
 	agentRuns.rt = rt
 	convs := conversations.NewService(conversations.NewSQLiteRepository(c.db), agentsForConversations{agentsSvc},
 		runsForConversations{rt}, c.audit, log)
@@ -328,7 +339,11 @@ func localRunner(ctx context.Context, cfg config.Config, e env, users *auth.Serv
 	}
 	var ex runtime.AgentExecutor = fake.Executor{Delay: 30 * time.Millisecond, ChunkSize: 8}
 	if cfg.Executor == config.ExecutorClaude {
-		if ex, err = claudecli.New(claudecli.Options{Bin: cfg.ClaudeBin, Getenv: e.getenv, TmpDir: cfg.RuntimeTmpDir(), Log: log}); err != nil {
+		self, err := os.Executable()
+		if err != nil {
+			return runtime.LocalRunner{}, err
+		}
+		if ex, err = claudecli.New(claudecli.Options{Bin: cfg.ClaudeBin, SelfBin: self, Getenv: e.getenv, TmpDir: cfg.RuntimeTmpDir(), Log: log}); err != nil {
 			return runtime.LocalRunner{}, err
 		}
 	}

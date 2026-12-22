@@ -1,6 +1,6 @@
 # ADR-019: Motor de política — negar vence, comando composto nunca é liberado por regra
 
-- **Status:** Aceita (Gabriel, 2026-12-22; amigo: pendente). Motor e simulador implementados; ainda não ligados ao executor
+- **Status:** Aceita (Gabriel, 2026-12-22; amigo: pendente). Ligado ao executor na [ADR-021](ADR-021-ferramentas-no-executor.md)
 - **Data:** 2026-12-22
 - **Decisores:** Gabriel, amigo
 

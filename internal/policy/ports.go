@@ -22,4 +22,6 @@ type AgentOwners interface {
 // Workspaces resolve caminhos dentro do workspace de um agente.
 type Workspaces interface {
 	Resolve(agentID, p string) (rel string, err error)
+	// Root é o caminho real do workspace.
+	Root(agentID string) (string, error)
 }

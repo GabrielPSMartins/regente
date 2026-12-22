@@ -50,7 +50,7 @@ func TestUsageGate(t *testing.T) {
 	bus := eventbus.New[runtime.Event](64)
 	svc := runtime.NewService(runtime.Config{WorkspaceRoot: root},
 		agentsStub{"a1": {ID: "a1", Owner: "gabriel", Model: "haiku", MaxDuration: time.Minute}},
-		runtime.LocalRunner{UserID: "gabriel", Executor: fake.Executor{}}, g, bus, rec, slog.New(slog.DiscardHandler))
+		runtime.LocalRunner{UserID: "gabriel", Executor: fake.Executor{}}, g, runtime.Permissions{}, bus, rec, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = svc.Close(context.Background()) })
 	ctx := context.Background()
 	req := runtime.StartRequest{UserID: "gabriel", AgentID: "a1", Prompt: "oi", Topic: "t"}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,8 +47,18 @@ func validEffort(e string) bool {
 	return false
 }
 
-// Agent é a definição de um agente. Ferramentas, skills, servidores MCP e
-// política entram nas fases 4, 6 e 7.
+// Ferramentas do CLI que um agente pode receber. Ter a ferramenta não libera
+// nada: cada chamada ainda passa pela política (ADR-021).
+func validTool(t string) bool {
+	switch t {
+	case "Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch":
+		return true
+	}
+	return false
+}
+
+// Agent é a definição de um agente. Skills e servidores MCP entram nas fases
+// 6 e 7; a política fica no módulo policy.
 type Agent struct {
 	ID           string        `json:"id"`
 	Owner        string        `json:"owner"`
@@ -56,6 +67,7 @@ type Agent struct {
 	Model        string        `json:"model"`
 	Effort       string        `json:"effort,omitempty"`
 	Instructions string        `json:"instructions"`
+	Tools        []string      `json:"tools"` // vazio: só conversa
 	MaxTurns     int           `json:"max_turns"`
 	MaxDuration  time.Duration `json:"-"`
 	CreatedAt    time.Time     `json:"created_at"`
@@ -64,13 +76,14 @@ type Agent struct {
 
 // Spec são os campos editáveis de um agente.
 type Spec struct {
-	Name         string `json:"name"`
-	Description  string `json:"description"`
-	Model        string `json:"model"`
-	Effort       string `json:"effort"`
-	Instructions string `json:"instructions"`
-	MaxTurns     int    `json:"max_turns"`
-	MaxDurationS int    `json:"max_duration_s"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description"`
+	Model        string   `json:"model"`
+	Effort       string   `json:"effort"`
+	Instructions string   `json:"instructions"`
+	Tools        []string `json:"tools"`
+	MaxTurns     int      `json:"max_turns"`
+	MaxDurationS int      `json:"max_duration_s"`
 }
 
 // ValidationError lista todos os problemas de uma Spec.
@@ -110,6 +123,13 @@ func (s Spec) normalize() (Spec, error) {
 	if len(s.Instructions) > MaxInstructionsLen || !utf8.ValidString(s.Instructions) {
 		p = append(p, "instruções com mais de 32 KiB ou UTF-8 inválido")
 	}
+	s.Tools = slices.Compact(slices.Sorted(slices.Values(s.Tools)))
+	if s.Tools == nil {
+		s.Tools = []string{}
+	}
+	if slices.ContainsFunc(s.Tools, func(t string) bool { return !validTool(t) }) {
+		p = append(p, "ferramenta inválida: use Read, Write, Edit, Glob, Grep, Bash ou WebFetch")
+	}
 	if s.MaxTurns < 1 || s.MaxTurns > MaxMaxTurns {
 		p = append(p, fmt.Sprintf("max_turns entre 1 e %d", MaxMaxTurns))
 	}
@@ -126,7 +146,7 @@ func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
 
 func (a *Agent) apply(s Spec) {
 	a.Name, a.Description, a.Model, a.Effort = s.Name, s.Description, s.Model, s.Effort
-	a.Instructions, a.MaxTurns = s.Instructions, s.MaxTurns
+	a.Instructions, a.Tools, a.MaxTurns = s.Instructions, s.Tools, s.MaxTurns
 	a.MaxDuration = time.Duration(s.MaxDurationS) * time.Second
 }
 

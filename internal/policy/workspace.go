@@ -10,10 +10,15 @@ import (
 
 var errOutside = errors.New("caminho fora do workspace")
 
-// DirWorkspaces implementa Workspaces sobre <Root>/<agente>.
-type DirWorkspaces struct{ Root string }
+// DirWorkspaces implementa Workspaces sobre <Dir>/<agente>.
+type DirWorkspaces struct{ Dir string }
 
 var _ Workspaces = DirWorkspaces{}
+
+// Root devolve o caminho real do workspace.
+func (d DirWorkspaces) Root(agentID string) (string, error) {
+	return realPath(filepath.Join(d.Dir, agentID))
+}
 
 // Resolve devolve o caminho real relativo ao workspace. O arquivo pode não
 // existir ainda (Write): resolve os links do ancestral que existe.
@@ -21,7 +26,7 @@ func (d DirWorkspaces) Resolve(agentID, p string) (string, error) {
 	if strings.HasPrefix(p, "~") || strings.ContainsRune(p, 0) {
 		return "", errOutside
 	}
-	root, err := realPath(filepath.Join(d.Root, agentID))
+	root, err := d.Root(agentID)
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +50,7 @@ func realPath(p string) (string, error) {
 	p = filepath.Clean(p)
 	rest := ""
 	for cur := p; ; cur = filepath.Dir(cur) {
-		_, err := os.Lstat(cur)
+		_, err := os.Lstat(cur) //nolint:gosec // G703: só consulta; a função existe para conferir caminhos não confiáveis
 		if err == nil {
 			real, err := filepath.EvalSymlinks(cur)
 			if err != nil {

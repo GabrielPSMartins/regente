@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/GabrielPSMartins/regente/internal/agents"
+	"github.com/GabrielPSMartins/regente/internal/approvals"
 	"github.com/GabrielPSMartins/regente/internal/budget"
 	"github.com/GabrielPSMartins/regente/internal/conversations"
 	"github.com/GabrielPSMartins/regente/internal/eventbus"
@@ -31,7 +32,7 @@ func (a agentsForRuntime) AgentForRun(ctx context.Context, id string) (runtime.A
 	}
 	return runtime.AgentInfo{
 		ID: ag.ID, Owner: ag.Owner, Model: ag.Model, Effort: ag.Effort, Instructions: ag.Instructions,
-		MaxTurns: ag.MaxTurns, MaxDuration: ag.MaxDuration,
+		Tools: ag.Tools, MaxTurns: ag.MaxTurns, MaxDuration: ag.MaxDuration,
 	}, nil
 }
 
@@ -72,6 +73,57 @@ func (a agentsForPolicy) OwnerOf(ctx context.Context, id string) (string, error)
 		return "", policy.ErrAgentNotFound
 	}
 	return ag.Owner, err
+}
+
+// policyForRuntime implementa runtime.PolicyGate.
+type policyForRuntime struct{ svc *policy.Service }
+
+func (p policyForRuntime) Check(ctx context.Context, agentID, tool string, input json.RawMessage) (runtime.Verdict, error) {
+	v, fixed, err := p.svc.Check(ctx, agentID, tool, input)
+	if err != nil {
+		return runtime.Verdict{}, err
+	}
+	out := runtime.Verdict{Reason: v.Reason, RuleID: v.RuleID, Input: fixed}
+	switch v.Decision {
+	case policy.Allow:
+		out.Decision = runtime.VerdictAllow
+	case policy.Ask:
+		out.Decision = runtime.VerdictAsk
+		scope, ok, err := p.svc.Suggest(ctx, agentID, tool, fixed)
+		if err != nil {
+			return runtime.Verdict{}, err
+		}
+		if ok {
+			out.RememberScope = &scope
+		}
+	case policy.Deny: // Decision vazia nega
+	}
+	return out, nil
+}
+
+// approvalsForRuntime implementa runtime.Approver.
+type approvalsForRuntime struct{ svc *approvals.Service }
+
+func (a approvalsForRuntime) Ask(ctx context.Context, r runtime.ApprovalRequest, notify func(runtime.ApprovalInfo)) (bool, string, error) {
+	var info runtime.ApprovalInfo
+	st, err := a.svc.Ask(ctx, approvals.Request{
+		OwnerID: r.OwnerID, AgentID: r.AgentID, RunID: r.RunID, Tool: r.Tool, Input: r.Input, Reason: r.Reason, RememberScope: r.RememberScope,
+	}, func(ap approvals.Approval) {
+		info = runtime.ApprovalInfo{ID: ap.ID, Tool: ap.Tool, Status: string(ap.Status), ExpiresAt: ap.ExpiresAt}
+		notify(info)
+	})
+	if info.ID != "" {
+		info.Status = string(st)
+		notify(info)
+	}
+	switch st {
+	case approvals.Approved:
+		return err == nil, "aprovado por uma pessoa", err
+	case approvals.Expired:
+		return false, "ninguém respondeu a tempo", err
+	case approvals.Pending, approvals.Denied, approvals.Cancelled:
+	}
+	return false, "negado por uma pessoa", err
 }
 
 // rulesForApprovals implementa approvals.Rules.

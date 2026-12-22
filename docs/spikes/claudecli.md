@@ -229,3 +229,5 @@ Oito chamadas com `--model haiku`, ambiente limpo, prompt por stdin e `--restric
 3. `Glob` e `Grep` existem no Linux quando citados em `--tools`.
 
 **Não testado:** `cd` seguido de caminho relativo, redirecionamento do WebFetch e Glob sem `/` em subpastas.
+
+**Confirmação pelo servidor inteiro** (`cmd/regente/integration_test.go`, 2 chamadas): o `Write` aprovado pela API criou o arquivo, o `Bash` negado não rodou e o agente terminou normalmente. Na primeira tentativa o modelo escolheu um caminho em `/tmp`, fora do workspace, e o próprio CLI recusou antes de consultar o aprovador.
