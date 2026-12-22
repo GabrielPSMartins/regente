@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ type Service struct {
 	agents    AgentOwners
 	audit     auditlog.Logger
 	maxWindow float64
+	log       *slog.Logger
 	now       func() time.Time
 
 	mu      sync.Mutex
@@ -25,8 +27,8 @@ type Service struct {
 
 // NewService cria o serviço. maxWindow (0 a 1) é a utilização das janelas da
 // assinatura a partir da qual novas execuções são recusadas.
-func NewService(repo UsageRepository, agents AgentOwners, audit auditlog.Logger, maxWindow float64) *Service {
-	return &Service{repo: repo, agents: agents, audit: audit, maxWindow: maxWindow, now: time.Now, windows: map[string]Windows{}}
+func NewService(repo UsageRepository, agents AgentOwners, audit auditlog.Logger, maxWindow float64, log *slog.Logger) *Service {
+	return &Service{repo: repo, agents: agents, audit: audit, maxWindow: maxWindow, log: log, now: time.Now, windows: map[string]Windows{}}
 }
 
 // CheckStart recusa a execução se a assinatura está perto do limite ou se
@@ -69,10 +71,20 @@ func (s *Service) RecordUsage(ctx context.Context, r Record) error {
 }
 
 // ObserveWindows guarda a última leitura das janelas da assinatura do dono.
+// Janela zerada = o CLI não informou: mantém a leitura anterior, para que um
+// evento incompleto não libere execuções.
 func (s *Service) ObserveWindows(owner string, fiveHour, sevenDay Window) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.windows[owner] = Windows{FiveHour: fiveHour, SevenDay: sevenDay, ObservedAt: s.now().UTC()}
+	w := s.windows[owner]
+	if fiveHour != (Window{}) {
+		w.FiveHour = fiveHour
+	}
+	if sevenDay != (Window{}) {
+		w.SevenDay = sevenDay
+	}
+	w.ObservedAt = s.now().UTC()
+	s.windows[owner] = w
 }
 
 // Report devolve o consumo do usuário no mês ("AAAA-MM"; vazio = corrente).
@@ -165,5 +177,9 @@ func (s *Service) record(ctx context.Context, userID, action, agentID string, er
 	// A mudança já foi feita: audita mesmo que o cliente tenha desconectado.
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return errors.Join(err, s.audit.Record(actx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details}))
+	aerr := s.audit.Record(actx, auditlog.Entry{Actor: "user:" + userID, Action: action, Target: target, Outcome: out, Details: details})
+	if aerr != nil { // a resposta HTTP só mostra o erro de domínio; a falha da auditoria não pode sumir
+		s.log.ErrorContext(ctx, "auditar orçamento", "action", action, "err", aerr)
+	}
+	return errors.Join(err, aerr)
 }

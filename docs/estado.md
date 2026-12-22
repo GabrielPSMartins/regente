@@ -2,13 +2,21 @@
 
 Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as decisões nas [ADRs](adr/README.md).
 
-**Última atualização:** 2026-12-22 · **Fase atual:** 3 (runtime de agentes)
+**Última atualização:** 2026-12-22 · **Fase atual:** 4 (política e aprovações)
 
 ## Pronto
 
 - Fases 0, 1 e 2 completas.
 - Fase 3: cadastro de agentes, serviço de execuções, executor `claude -p`, conversas persistidas, WebSocket `/ws`, limites de execuções simultâneas, turnos e duração, registro de uso e limites mensais (`budget`).
 - Teste de ponta a ponta com o executor `fake` (`cmd/regente/conversations_e2e_test.go`): criar agente, enviar mensagem, receber o streaming, retomar a sessão, cancelar no meio e bater no limite de uso.
+
+- Fase 4: motor de política por agente, com regras, travas fixas e simulador (`internal/policy`). **Ainda não decide nada em execução real.**
+
+## Falta na Fase 4
+
+- `approvals`: fila, expiração (expirou = negado), aprovar uma vez ou lembrar a regra.
+- Servidor MCP mínimo com `permission_prompt` e ferramentas ligadas ao executor. Antes, um spike curto com o `claude` real para validar `--restricted`, `--mcp-config` e `--permission-prompt-tool` juntos (consome assinatura: pedir antes).
+- Aprovação da [ADR-019](adr/ADR-019-motor-de-politica.md), hoje como Proposta.
 
 ## Falta na Fase 3
 
@@ -20,11 +28,12 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 | Branch | Validação | PR |
 |---|---|---|
 | `feat/fase-3-conversations` (83461dd) | aprovada em testes, segurança e desempenho | a abrir para `development` |
-| `feat/fase-3-budget` (sai da anterior) | em validação | depois da anterior |
+| `feat/fase-3-budget` (d359201, sai da anterior) | aprovada em testes, segurança e desempenho | depois da anterior |
+| `feat/fase-4-policy` (sai da anterior) | em validação | depois da anterior |
 
 ## Próximas fases
 
-4. Política (allow/ask/deny) e aprovações · 5. Interface web · 6. MCP e Maestro · 7 a 10. Skills, workflows, multiplayer, hardening.
+5. Interface web · 6. MCP e Maestro · 7 a 10. Skills, workflows, multiplayer, hardening.
 
 ## Pendências conhecidas
 

@@ -37,5 +37,6 @@ Opção 3 com conferência **a**.
 
 - (+) O consumo sobrevive à exclusão de conversas e agentes.
 - (−) O limite pode ser ultrapassado pela última execução, e por até `REGENTE_MAX_RUNS_PER_USER` execuções simultâneas.
-- (−) Execução cancelada pode terminar sem o CLI informar o consumo. Ela é contada em `unmetered_runs`, para o total não parecer exato quando não é.
+- (−) Execução cancelada pode terminar sem o CLI informar o consumo. Ela é contada em `unmetered_runs`, para o total não parecer exato quando não é. **Consequência: quem cancela sempre antes do fim não é contido pelo limite mensal**; aí só valem as janelas da assinatura e o limite de execuções simultâneas.
+- (−) O consumo se perde (com erro no log) se o banco ficar travado por mais de 5 s no fim da execução, ou se o Hub cair no meio dela.
 - (−) O uso do Claude fora do Regente só aparece na próxima execução, pela leitura das janelas.

@@ -1,0 +1,290 @@
+package policy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
+	"github.com/GabrielPSMartins/regente/internal/platform/db"
+	"github.com/GabrielPSMartins/regente/migrations"
+)
+
+// workspace cria <root>/a1 com um arquivo, um link para fora e um link quebrado.
+func workspace(t *testing.T) DirWorkspaces {
+	t.Helper()
+	root := t.TempDir()
+	ws := filepath.Join(root, "a1")
+	outside := filepath.Join(root, "segredos")
+	for _, d := range []string{filepath.Join(ws, "src"), outside, filepath.Join(ws, ".git", "hooks")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{
+		"fora": outside, "quebrado": filepath.Join(outside, "novo"), "dentro": filepath.Join(ws, "src"), "disfarce": filepath.Join(ws, ".git"),
+	} {
+		if err := os.Symlink(to, filepath.Join(ws, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return DirWorkspaces{Root: root}
+}
+
+func input(t *testing.T, kv ...string) json.RawMessage {
+	t.Helper()
+	m := map[string]string{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i]] = kv[i+1]
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestDecide(t *testing.T) {
+	ws := workspace(t)
+	resolve := func(p string) (string, error) { return ws.Resolve("a1", p) }
+	abs := filepath.Join(ws.Root, "a1", "src", "x.go")
+	file := func(p string) json.RawMessage { return input(t, "file_path", p) }
+	cmd := func(c string) json.RawMessage { return input(t, "command", c) }
+	rule := func(tool, scope string, d Decision) Rule {
+		r := Rule{ID: tool + "|" + scope + "|" + string(d), Tool: tool, Scope: scope, Decision: d}
+		if err := r.validate(); err != nil {
+			t.Fatalf("regra de teste inválida: %+v", r)
+		}
+		return r
+	}
+	allowAll := []Rule{rule("Read", "", Allow), rule("Write", "", Allow), rule("Bash", "", Allow), rule("Glob", "", Allow), rule("WebFetch", "", Allow)}
+	goTest := []Rule{rule("Bash", "go test ./...", Allow), rule("Bash", "git *", Allow), rule("Bash", "git push *", Deny)}
+
+	for _, tc := range []struct {
+		name  string
+		level Level
+		rules []Rule
+		tool  string
+		in    json.RawMessage
+		want  Decision
+	}{
+		// Nível, sem regras.
+		{"ask pergunta leitura", LevelAsk, nil, "Read", file("src/x.go"), Ask},
+		{"workspace libera leitura", LevelWorkspace, nil, "Read", file("src/x.go"), Allow},
+		{"workspace libera caminho absoluto de dentro", LevelWorkspace, nil, "Write", file(abs), Allow},
+		{"workspace libera link interno", LevelWorkspace, nil, "Read", file("dentro/x.go"), Allow},
+		{"workspace pergunta comando", LevelWorkspace, nil, "Bash", cmd("ls"), Ask},
+		{"workspace pergunta web", LevelWorkspace, nil, "WebFetch", input(t, "url", "https://go.dev"), Ask},
+		{"workspace pergunta mcp", LevelWorkspace, nil, "mcp__github__get_pr", input(t), Ask},
+		{"busca sem caminho", LevelWorkspace, nil, "Grep", input(t, "pattern", "../TODO"), Allow},
+		{"busca com chaves", LevelWorkspace, nil, "Glob", input(t, "pattern", "**/*.{ts,tsx}"), Allow},
+		{"nível desconhecido pergunta", Level("full"), nil, "Read", file("x"), Ask},
+
+		// Travas fixas: nem regra liberando tudo afrouxa.
+		{"sobe diretório", LevelWorkspace, allowAll, "Read", file("../segredos/x"), Deny},
+		{"absoluto de fora", LevelWorkspace, allowAll, "Read", file("/etc/passwd"), Deny},
+		{"prefixo parecido", LevelWorkspace, allowAll, "Read", file(filepath.Join(ws.Root, "a10", "x")), Deny},
+		{"link para fora", LevelWorkspace, allowAll, "Read", file("fora/x"), Deny},
+		{"link quebrado para fora", LevelWorkspace, allowAll, "Write", file("quebrado"), Deny},
+		{"home", LevelWorkspace, allowAll, "Read", file("~/.ssh/id"), Deny},
+		{"nulo no caminho", LevelWorkspace, allowAll, "Read", file("a\x00b"), Deny},
+		{"glob sobe", LevelWorkspace, allowAll, "Glob", input(t, "pattern", "../**"), Deny},
+		{"glob absoluto", LevelWorkspace, allowAll, "Glob", input(t, "pattern", "/etc/*"), Deny},
+		{"glob sobe por chaves", LevelWorkspace, allowAll, "Glob", input(t, "pattern", "{.,x}{.,y}/etc"), Deny},
+		{"glob do grep sobe", LevelWorkspace, nil, "Grep", input(t, "pattern", "x", "glob", "../*"), Deny},
+		{"hook do CLI", LevelWorkspace, allowAll, "Write", file(".claude/settings.json"), Deny},
+		{"mcp do projeto", LevelWorkspace, allowAll, "Write", file("sub/.MCP.json"), Deny},
+		{"hook do git por link", LevelWorkspace, allowAll, "Write", file("disfarce/hooks/pre-commit"), Deny},
+		{"caminho ausente", LevelWorkspace, allowAll, "Read", input(t), Deny},
+		{"campo com outra caixa", LevelWorkspace, allowAll, "Read", input(t, "File_Path", "src/x.go"), Deny},
+		{"caminho não texto", LevelWorkspace, nil, "Grep", json.RawMessage(`{"pattern":"x","path":["/etc"]}`), Deny},
+		{"entrada não é objeto", LevelWorkspace, allowAll, "Bash", json.RawMessage(`"ls"`), Deny},
+		{"entrada nula", LevelWorkspace, allowAll, "Bash", json.RawMessage(`null`), Deny},
+		{"entrada vazia", LevelWorkspace, allowAll, "Bash", nil, Deny},
+		{"ferramenta desconhecida", LevelWorkspace, allowAll, "Task", input(t), Deny},
+		{"url com usuário", LevelWorkspace, allowAll, "WebFetch", input(t, "url", "https://go.dev@evil.example"), Deny},
+		{"url de arquivo", LevelWorkspace, allowAll, "WebFetch", input(t, "url", "file:///etc/passwd"), Deny},
+
+		// Comandos.
+		{"comando exato", LevelAsk, goTest, "Bash", cmd("go test ./..."), Allow},
+		{"exato não aceita sufixo", LevelAsk, goTest, "Bash", cmd("go test ./... -exec rm"), Ask},
+		{"prefixo", LevelAsk, goTest, "Bash", cmd("git status"), Allow},
+		{"prefixo respeita a palavra", LevelAsk, goTest, "Bash", cmd("gitx status"), Ask},
+		{"negar vence", LevelAsk, goTest, "Bash", cmd("git push --force"), Deny},
+		{"composto não herda allow", LevelAsk, goTest, "Bash", cmd("git status; rm -rf ."), Ask},
+		{"substituição não herda allow", LevelAsk, goTest, "Bash", cmd("git log $(id)"), Ask},
+		{"quebra de linha não herda allow", LevelAsk, goTest, "Bash", cmd("git status\nrm x"), Ask},
+		{"variável antes não herda allow", LevelAsk, allowAll, "Bash", cmd("GIT_SSH=x git status"), Ask},
+		{"composto encontra negação", LevelAsk, goTest, "Bash", cmd("cd x &&  git  push"), Deny},
+		{"allow geral não cobre composto", LevelAsk, allowAll, "Bash", cmd("ls | sh"), Ask},
+		{"opção desconhecida pergunta", LevelAsk, allowAll, "Bash", json.RawMessage(`{"command":"ls","dangerouslyDisableSandbox":true}`), Ask},
+
+		// Arquivos, web e MCP com escopo.
+		{"glob casa", LevelAsk, []Rule{rule("Write", "src/**", Allow)}, "Write", file("src/a/b.go"), Allow},
+		{"glob não casa", LevelAsk, []Rule{rule("Write", "src/**", Allow)}, "Write", file("main.go"), Ask},
+		{"glob casa o caminho real", LevelAsk, []Rule{rule("Read", "src/*", Deny)}, "Read", file("dentro/x.go"), Deny},
+		{"ask vence allow", LevelAsk, []Rule{rule("Read", "", Allow), rule("Read", "**/*.env", Ask)}, "Read", file("a/b.env"), Ask},
+		{"domínio exato", LevelAsk, []Rule{rule("WebFetch", "go.dev", Allow)}, "WebFetch", input(t, "url", "https://GO.dev./x"), Allow},
+		{"domínio parecido", LevelAsk, []Rule{rule("WebFetch", "*.go.dev", Allow)}, "WebFetch", input(t, "url", "https://evilgo.dev"), Ask},
+		{"subdomínio", LevelAsk, []Rule{rule("WebFetch", "*.go.dev", Allow)}, "WebFetch", input(t, "url", "https://pkg.go.dev/x"), Allow},
+		{"mcp por prefixo", LevelAsk, []Rule{rule("mcp__github__*", "", Allow)}, "mcp__github__get_pr", input(t), Allow},
+		{"mcp de outro servidor", LevelAsk, []Rule{rule("mcp__github__*", "", Allow)}, "mcp__githubx__get_pr", input(t), Ask},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Policy{Level: tc.level, Rules: tc.rules}
+			if v := p.decide(tc.tool, tc.in, resolve); v.Decision != tc.want || v.Reason == "" {
+				t.Fatalf("%s %s = %+v, queria %s", tc.tool, tc.in, v, tc.want)
+			}
+			// A ordem das regras não muda a decisão.
+			rev := Policy{Level: tc.level}
+			for i := len(tc.rules) - 1; i >= 0; i-- {
+				rev.Rules = append(rev.Rules, tc.rules[i])
+			}
+			if v := rev.decide(tc.tool, tc.in, resolve); v.Decision != tc.want {
+				t.Fatalf("ordem invertida: %+v", v)
+			}
+		})
+	}
+}
+
+func TestRuleValidation(t *testing.T) {
+	for _, r := range []Rule{
+		{Tool: "Bash", Decision: "talvez"}, {Tool: "", Decision: Allow}, {Tool: "*", Decision: Allow}, {Tool: "Task", Decision: Allow},
+		{Tool: "Bash*", Decision: Allow}, {Tool: "Bash", Scope: "*", Decision: Allow}, {Tool: "Bash", Scope: "ls; rm", Decision: Allow},
+		{Tool: "Bash", Scope: "ls ", Decision: Allow}, {Tool: "Read", Scope: "../x", Decision: Allow}, {Tool: "Read", Scope: "/etc", Decision: Allow},
+		{Tool: "Read", Scope: "[", Decision: Allow}, {Tool: "Read", Scope: strings.Repeat("a", 501), Decision: Allow},
+		{Tool: "WebFetch", Scope: "https://go.dev", Decision: Allow}, {Tool: "WebFetch", Scope: "*", Decision: Allow},
+		{Tool: "mcp__*", Decision: Allow}, {Tool: "mcp__github__x", Scope: "y", Decision: Allow},
+	} {
+		if err := r.validate(); !errors.Is(err, ErrInvalidRule) {
+			t.Errorf("aceitou %+v", r)
+		}
+	}
+}
+
+func FuzzDecide(f *testing.F) {
+	f.Add("Bash", `{"command":"ls; id"}`)
+	f.Add("Read", `{"file_path":"../../etc/passwd"}`)
+	f.Add("Glob", `{"pattern":"{a,b}/**"}`)
+	ws := DirWorkspaces{Root: f.TempDir()}
+	p := Policy{Level: LevelWorkspace, Rules: []Rule{{Tool: "Bash", Decision: Allow}}}
+	f.Fuzz(func(t *testing.T, tool, in string) {
+		v := p.decide(tool, json.RawMessage(in), func(p string) (string, error) { return ws.Resolve("a1", p) })
+		if v.Decision != Allow {
+			return
+		}
+		// Se liberou um comando, ele não tem nada que o shell interprete.
+		var m map[string]any
+		_ = json.Unmarshal([]byte(in), &m)
+		if c, _ := m["command"].(string); tool == "Bash" && (c == "" || strings.ContainsAny(c, ";&|<>$`\\\"'\n\r\t*?[]{}()~#!")) {
+			t.Fatalf("liberou %q", c)
+		}
+	})
+}
+
+type recorder struct{ es []auditlog.Entry }
+
+func (r *recorder) Record(_ context.Context, e auditlog.Entry) error {
+	r.es = append(r.es, e)
+	return nil
+}
+
+type owners map[string]string
+
+func (o owners) OwnerOf(_ context.Context, id string) (string, error) {
+	if u, ok := o[id]; ok {
+		return u, nil
+	}
+	return "", ErrAgentNotFound
+}
+
+func TestHTTP(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, db.Options{Path: filepath.Join(t.TempDir(), "r.db"), Migrations: migrations.FS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	for _, q := range []string{
+		`INSERT INTO users (id, username, password_hash, role, totp_nonce, totp_secret, created_at, updated_at)
+			VALUES ('u1', 'u1', 'x', 'member', zeroblob(12), x'00', '', '')`,
+		`INSERT INTO agents (id, owner, name, model, max_turns, max_duration_s, created_at, updated_at)
+			VALUES ('a1', 'u1', 'a', 'haiku', 5, 60, '', '')`,
+	} {
+		if _, err := d.Write.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &recorder{}
+	svc := NewService(NewSQLiteRepository(d), owners{"a1": "u1"}, workspace(t), rec, slog.New(slog.DiscardHandler))
+	type key struct{}
+	who := func(ctx context.Context) (string, bool) { u, _ := ctx.Value(key{}).(string); return u, u != "" }
+	mux := http.NewServeMux()
+	NewHandler(svc, who, slog.New(slog.DiscardHandler)).Register(mux, func(h http.Handler) http.Handler { return h })
+	call := func(user, method, path, body string, want int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(context.WithValue(ctx, key{}, user), method, "/api/agents/"+path, strings.NewReader(body)))
+		if w.Code != want {
+			t.Fatalf("%s %s %s: %d (queria %d) %s", method, path, body, w.Code, want, w.Body)
+		}
+		return w.Body.String()
+	}
+	const simRead = `{"tool":"Read","input":{"file_path":"src/x"}}`
+	for _, r := range [][3]string{{"GET", "a1/policy", ""}, {"PUT", "a1/policy", `{"level":"workspace"}`},
+		{"POST", "a1/policy/rules", `{"tool":"Bash","decision":"allow"}`}, {"DELETE", "a1/policy/rules/x", ""}, {"POST", "a1/policy/simulate", simRead}} {
+		call("", r[0], r[1], r[2], 401)
+		call("u2", r[0], r[1], r[2], 404) // agente alheio
+	}
+	if e := rec.es[len(rec.es)-1]; e.Outcome != auditlog.Denied {
+		t.Fatalf("tentativa alheia auditada como %+v", e)
+	}
+
+	if b := call("u1", "GET", "a1/policy", "", 200); !strings.Contains(b, `"level":"ask","rules":[]`) {
+		t.Fatalf("política padrão: %s", b)
+	}
+	if b := call("u1", "POST", "a1/policy/simulate", simRead, 200); !strings.Contains(b, `"decision":"ask"`) {
+		t.Fatalf("simular: %s", b)
+	}
+	call("u1", "PUT", "a1/policy", `{"level":"full"}`, 400)
+	call("u1", "PUT", "a1/policy", `{"level":"workspace"}`, 204)
+	if b := call("u1", "POST", "a1/policy/simulate", simRead, 200); !strings.Contains(b, `"decision":"allow"`) {
+		t.Fatalf("simular: %s", b)
+	}
+	call("u1", "POST", "a1/policy/rules", `{"tool":"Bash","scope":"a;b","decision":"allow"}`, 400)
+	call("u1", "POST", "a1/policy/rules", `{"tool":"Bash","x":1}`, 400)
+	var r Rule
+	if err := json.Unmarshal([]byte(call("u1", "POST", "a1/policy/rules", `{"tool":"Read","scope":"src/*","decision":"deny"}`, 201)), &r); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.es[len(rec.es)-1]; e.Action != "policy.rule.create" || e.Details["scope"] != "src/*" || e.Outcome != auditlog.Success {
+		t.Fatalf("auditoria: %+v", e)
+	}
+	call("u1", "POST", "a1/policy/rules", `{"tool":"Read","scope":"src/*","decision":"allow"}`, 409)
+	if b := call("u1", "POST", "a1/policy/simulate", simRead, 200); !strings.Contains(b, r.ID) {
+		t.Fatalf("simulação não aponta a regra: %s", b)
+	}
+	call("u1", "DELETE", "a1/policy/rules/"+r.ID, "", 204)
+	call("u1", "DELETE", "a1/policy/rules/"+r.ID, "", 404)
+
+	for i := range MaxRules {
+		if err := svc.repo.AddRule(ctx, Rule{ID: strconv.Itoa(i), AgentID: "a1", Tool: "Read", Scope: strconv.Itoa(i), Decision: Ask}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("u1", "POST", "a1/policy/rules", `{"tool":"Read","decision":"allow"}`, 409)
+
+	// Banco fora: a decisão nega.
+	_ = d.Close()
+	if v, err := svc.Decide(ctx, "a1", "Read", json.RawMessage(`{"file_path":"x"}`)); err == nil || v.Decision != Deny {
+		t.Fatalf("falha de leitura: %+v %v", v, err)
+	}
+}

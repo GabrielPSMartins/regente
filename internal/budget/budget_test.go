@@ -65,7 +65,7 @@ func setup(t *testing.T) *fixture {
 		}
 	}
 	f := &fixture{db: d, rec: &recorder{}, now: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)}
-	f.svc = NewService(NewSQLiteRepository(d), owners{"a1": "u1", "a2": "u1", "b1": "u2"}, f.rec, 0.9)
+	f.svc = NewService(NewSQLiteRepository(d), owners{"a1": "u1", "a2": "u1", "b1": "u2"}, f.rec, 0.9, slog.New(slog.DiscardHandler))
 	f.svc.now = func() time.Time { return f.now }
 	return f
 }
@@ -195,6 +195,10 @@ func TestSubscriptionWindowIsPerOwner(t *testing.T) {
 	f.svc.ObserveWindows("u1", Window{Used: 0.5, ResetsAt: f.now.Add(time.Hour)}, Window{Used: 0.95, ResetsAt: f.now.Add(48 * time.Hour)})
 	if err := f.svc.CheckStart(ctx, "u1", "a1"); !errors.Is(err, ErrWindowExhausted) {
 		t.Fatalf("janela de 7 dias cheia: %v", err)
+	}
+	f.svc.ObserveWindows("u1", Window{Used: 0.1, ResetsAt: f.now.Add(time.Hour)}, Window{}) // evento sem a janela de 7 dias
+	if err := f.svc.CheckStart(ctx, "u1", "a1"); !errors.Is(err, ErrWindowExhausted) {
+		t.Fatalf("leitura incompleta liberou: %v", err)
 	}
 	if err := f.svc.CheckStart(ctx, "u2", "b1"); err != nil {
 		t.Fatalf("a assinatura de u1 afetou u2: %v", err)

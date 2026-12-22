@@ -27,6 +27,7 @@ import (
 	"github.com/GabrielPSMartins/regente/internal/platform/httpserver"
 	"github.com/GabrielPSMartins/regente/internal/platform/keys"
 	"github.com/GabrielPSMartins/regente/internal/platform/logging"
+	"github.com/GabrielPSMartins/regente/internal/policy"
 	"github.com/GabrielPSMartins/regente/internal/runtime"
 	"github.com/GabrielPSMartins/regente/internal/runtime/claudecli"
 	"github.com/GabrielPSMartins/regente/internal/runtime/fake"
@@ -255,6 +256,10 @@ func serve(ctx context.Context, args []string, e env) error {
 	agentsSvc := agents.NewService(agents.NewSQLiteRepository(c.db), agentRuns, c.audit)
 	agents.NewHandler(agentsSvc, currentUserID, log).Register(mux, authHTTP.Protect)
 
+	policySvc := policy.NewService(policy.NewSQLiteRepository(c.db), agentsForPolicy{agentsSvc},
+		policy.DirWorkspaces{Root: cfg.WorkspacesDir()}, c.audit, log)
+	policy.NewHandler(policySvc, currentUserID, log).Register(mux, authHTTP.Protect)
+
 	// Execução de agentes (ADR-014): só os agentes do RunnerUser rodam aqui.
 	runner, err := localRunner(ctx, cfg, e, c.auth, log)
 	if err != nil {
@@ -262,7 +267,7 @@ func serve(ctx context.Context, args []string, e env) error {
 	}
 	bus := eventbus.New[runtime.Event](eventBufferSize)
 	defer bus.Close()
-	usage := budget.NewService(budget.NewSQLiteRepository(c.db), agentsForBudget{agentsSvc}, c.audit, cfg.MaxWindowUsage)
+	usage := budget.NewService(budget.NewSQLiteRepository(c.db), agentsForBudget{agentsSvc}, c.audit, cfg.MaxWindowUsage, log)
 	budget.NewHandler(usage, currentUserID, log).Register(mux, authHTTP.Protect)
 	rt := runtime.NewService(runtime.Config{MaxConcurrentPerUser: cfg.MaxRuns, WorkspaceRoot: cfg.WorkspacesDir()},
 		agentsForRuntime{agentsSvc}, runner, budgetForRuntime{usage}, bus, c.audit, log)

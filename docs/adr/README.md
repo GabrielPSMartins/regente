@@ -20,6 +20,7 @@ Toda decisão estrutural vira um ADR antes do código. Um ADR aprovado não é e
 | [016](ADR-016-persistencia-de-execucoes.md) | Persistir mensagens e resumo do run, não os deltas | Aceita (Gabriel) |
 | [017](ADR-017-multiusuario-e-convites.md) | Multiusuário: convite como próximo passo, login completo no futuro | Aceita como direção (Gabriel) |
 | [018](ADR-018-uso-e-orcamento.md) | Uso em registro próprio e orçamento conferido antes de executar | Proposta |
+| [019](ADR-019-motor-de-politica.md) | Motor de política: negar vence, comando composto nunca é liberado por regra | Proposta |
 
 ADRs 005 a 008 estão previstos no plano (seção 13) e serão escritos nas fases correspondentes.
 

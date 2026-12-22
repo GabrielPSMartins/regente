@@ -259,7 +259,10 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	if res.Status != StatusCompleted {
 		out = auditlog.Failure
 	}
-	if err := s.audit.Record(actx, auditlog.Entry{Actor: "agent:" + run.AgentID, Action: "run.finish", Target: "run:" + run.ID,
+	// Prazo próprio: um registro de consumo demorado não pode custar a auditoria.
+	auctx, aucancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer aucancel()
+	if err := s.audit.Record(auctx, auditlog.Entry{Actor: "agent:" + run.AgentID, Action: "run.finish", Target: "run:" + run.ID,
 		Outcome: out, Details: map[string]string{
 			"status": string(res.Status), "turns": strconv.Itoa(res.NumTurns),
 			"output_tokens": strconv.FormatInt(res.Usage.OutputTokens, 10), "duration_ms": strconv.FormatInt(res.DurationMS, 10),

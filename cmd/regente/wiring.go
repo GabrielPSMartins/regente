@@ -14,6 +14,7 @@ import (
 	"github.com/GabrielPSMartins/regente/internal/budget"
 	"github.com/GabrielPSMartins/regente/internal/conversations"
 	"github.com/GabrielPSMartins/regente/internal/eventbus"
+	"github.com/GabrielPSMartins/regente/internal/policy"
 	"github.com/GabrielPSMartins/regente/internal/runtime"
 )
 
@@ -62,6 +63,17 @@ func (a agentsForBudget) OwnerOf(ctx context.Context, id string) (string, error)
 	return ag.Owner, err
 }
 
+// agentsForPolicy implementa policy.AgentOwners.
+type agentsForPolicy struct{ svc *agents.Service }
+
+func (a agentsForPolicy) OwnerOf(ctx context.Context, id string) (string, error) {
+	ag, err := a.svc.GetForRun(ctx, id)
+	if errors.Is(err, agents.ErrNotFound) {
+		return "", policy.ErrAgentNotFound
+	}
+	return ag.Owner, err
+}
+
 // budgetForRuntime implementa runtime.UsageGate.
 type budgetForRuntime struct{ svc *budget.Service }
 
@@ -88,8 +100,11 @@ func (b budgetForRuntime) RecordUsage(ctx context.Context, u runtime.UsageRecord
 }
 
 func (b budgetForRuntime) ObserveRateLimit(ownerID string, rl runtime.RateLimit) {
-	b.svc.ObserveWindows(ownerID, budget.Window{Used: rl.FiveHour, ResetsAt: rl.FiveHourResetsAt},
-		budget.Window{Used: rl.SevenDay, ResetsAt: rl.SevenDayResetsAt})
+	five := budget.Window{Used: rl.FiveHour, ResetsAt: rl.FiveHourResetsAt}
+	if rl.Status == "rejected" && !rl.ResetsAt.IsZero() {
+		five = budget.Window{Used: 1, ResetsAt: rl.ResetsAt} // recusado: nada roda até renovar, seja qual for a janela
+	}
+	b.svc.ObserveWindows(ownerID, five, budget.Window{Used: rl.SevenDay, ResetsAt: rl.SevenDayResetsAt})
 }
 
 // runsForConversations implementa conversations.Runs sobre o runtime.
