@@ -400,6 +400,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": ErrBadMessage.Error()})
 	case errors.Is(err, ErrTooManyRuns):
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": ErrTooManyRuns.Error()})
+	case errors.Is(err, ErrOverBudget):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": ErrOverBudget.Error()})
+	case errors.Is(err, ErrUsageWindow):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": ErrUsageWindow.Error()})
 	case errors.Is(err, ErrNoRunner):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": ErrNoRunner.Error()})
 	case errors.Is(err, ErrShuttingDown):

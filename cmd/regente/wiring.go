@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/GabrielPSMartins/regente/internal/agents"
+	"github.com/GabrielPSMartins/regente/internal/budget"
 	"github.com/GabrielPSMartins/regente/internal/conversations"
 	"github.com/GabrielPSMartins/regente/internal/eventbus"
 	"github.com/GabrielPSMartins/regente/internal/runtime"
@@ -50,6 +51,47 @@ func (a agentsForConversations) OwnerOf(ctx context.Context, id string) (string,
 	return ag.Owner, err
 }
 
+// agentsForBudget implementa budget.AgentOwners.
+type agentsForBudget struct{ svc *agents.Service }
+
+func (a agentsForBudget) OwnerOf(ctx context.Context, id string) (string, error) {
+	ag, err := a.svc.GetForRun(ctx, id)
+	if errors.Is(err, agents.ErrNotFound) {
+		return "", budget.ErrAgentNotFound
+	}
+	return ag.Owner, err
+}
+
+// budgetForRuntime implementa runtime.UsageGate.
+type budgetForRuntime struct{ svc *budget.Service }
+
+func (b budgetForRuntime) CheckStart(ctx context.Context, ownerID, agentID string) error {
+	err := b.svc.CheckStart(ctx, ownerID, agentID)
+	switch {
+	case errors.Is(err, budget.ErrExceeded):
+		return runtime.ErrOverBudget
+	case errors.Is(err, budget.ErrWindowExhausted):
+		return runtime.ErrUsageWindow
+	}
+	return err
+}
+
+func (b budgetForRuntime) RecordUsage(ctx context.Context, u runtime.UsageRecord) error {
+	return b.svc.RecordUsage(ctx, budget.Record{
+		RunID: u.RunID, Owner: u.OwnerID, AgentID: u.AgentID, Model: u.Result.Model, Status: string(u.Result.Status),
+		Usage: budget.Usage{
+			InputTokens: u.Result.Usage.InputTokens, OutputTokens: u.Result.Usage.OutputTokens,
+			CacheReadTokens: u.Result.Usage.CacheReadTokens, CacheCreationTokens: u.Result.Usage.CacheCreationTokens,
+		},
+		CostUSD: u.Result.CostUSD, FinishedAt: u.FinishedAt,
+	})
+}
+
+func (b budgetForRuntime) ObserveRateLimit(ownerID string, rl runtime.RateLimit) {
+	b.svc.ObserveWindows(ownerID, budget.Window{Used: rl.FiveHour, ResetsAt: rl.FiveHourResetsAt},
+		budget.Window{Used: rl.SevenDay, ResetsAt: rl.SevenDayResetsAt})
+}
+
 // runsForConversations implementa conversations.Runs sobre o runtime.
 type runsForConversations struct{ rt *runtime.Service }
 
@@ -87,6 +129,8 @@ func runtimeErr(err error) error {
 		{runtime.ErrForbidden, conversations.ErrForbidden},
 		{runtime.ErrNoRunner, conversations.ErrNoRunner},
 		{runtime.ErrTooManyRuns, conversations.ErrTooManyRuns},
+		{runtime.ErrOverBudget, conversations.ErrOverBudget},
+		{runtime.ErrUsageWindow, conversations.ErrUsageWindow},
 		{runtime.ErrBadPrompt, conversations.ErrBadMessage},
 		{runtime.ErrShuttingDown, conversations.ErrShuttingDown},
 		{runtime.ErrRunNotFound, conversations.ErrNotRunning},

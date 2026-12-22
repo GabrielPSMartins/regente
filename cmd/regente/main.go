@@ -18,6 +18,7 @@ import (
 	"github.com/GabrielPSMartins/regente/internal/agents"
 	"github.com/GabrielPSMartins/regente/internal/audit"
 	"github.com/GabrielPSMartins/regente/internal/auth"
+	"github.com/GabrielPSMartins/regente/internal/budget"
 	"github.com/GabrielPSMartins/regente/internal/conversations"
 	"github.com/GabrielPSMartins/regente/internal/eventbus"
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
@@ -261,8 +262,10 @@ func serve(ctx context.Context, args []string, e env) error {
 	}
 	bus := eventbus.New[runtime.Event](eventBufferSize)
 	defer bus.Close()
+	usage := budget.NewService(budget.NewSQLiteRepository(c.db), agentsForBudget{agentsSvc}, c.audit, cfg.MaxWindowUsage)
+	budget.NewHandler(usage, currentUserID, log).Register(mux, authHTTP.Protect)
 	rt := runtime.NewService(runtime.Config{MaxConcurrentPerUser: cfg.MaxRuns, WorkspaceRoot: cfg.WorkspacesDir()},
-		agentsForRuntime{agentsSvc}, runner, bus, c.audit, log)
+		agentsForRuntime{agentsSvc}, runner, budgetForRuntime{usage}, bus, c.audit, log)
 	agentRuns.rt = rt
 	convs := conversations.NewService(conversations.NewSQLiteRepository(c.db), agentsForConversations{agentsSvc},
 		runsForConversations{rt}, c.audit, log)

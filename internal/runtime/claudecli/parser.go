@@ -95,17 +95,17 @@ type (
 		ToolName       string `json:"tool_name"`
 		DecisionReason string `json:"decision_reason"`
 	}
+	rateWindow struct {
+		Utilization float64 `json:"utilization"`
+		ResetsAt    int64   `json:"resetsAt"`
+	}
 	rateLimitLine struct {
 		Info *struct {
 			Status   string `json:"status"`
 			ResetsAt int64  `json:"resetsAt"`
 			Windows  struct {
-				FiveHour struct {
-					Utilization float64 `json:"utilization"`
-				} `json:"five_hour"`
-				SevenDay struct {
-					Utilization float64 `json:"utilization"`
-				} `json:"seven_day"`
+				FiveHour rateWindow `json:"five_hour"`
+				SevenDay rateWindow `json:"seven_day"`
 			} `json:"unifiedWindows"`
 		} `json:"rate_limit_info"`
 	}
@@ -297,11 +297,19 @@ func (p *Parser) rateLimit(raw []byte) ([]runtime.Event, error) {
 	}
 	rl := &runtime.RateLimit{
 		Status: r.Info.Status, FiveHour: r.Info.Windows.FiveHour.Utilization, SevenDay: r.Info.Windows.SevenDay.Utilization,
-	}
-	if r.Info.ResetsAt > 0 {
-		rl.ResetsAt = time.Unix(r.Info.ResetsAt, 0).UTC()
+		ResetsAt:         unixTime(r.Info.ResetsAt),
+		FiveHourResetsAt: unixTime(r.Info.Windows.FiveHour.ResetsAt),
+		SevenDayResetsAt: unixTime(r.Info.Windows.SevenDay.ResetsAt),
 	}
 	return []runtime.Event{{Kind: runtime.KindRateLimit, RateLimit: rl}}, nil
+}
+
+// unixTime converte segundos Unix; 0 (campo ausente) vira o tempo zero.
+func unixTime(s int64) time.Time {
+	if s <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0).UTC()
 }
 
 func (p *Parser) result(l line, raw []byte) error {

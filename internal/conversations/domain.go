@@ -22,6 +22,8 @@ var (
 	ErrNoRunner      = errors.New("runner indisponível para este agente: só o dono pode executá-lo, na máquina dele")
 	ErrTooManyRuns   = errors.New("limite de execuções simultâneas atingido; aguarde uma terminar")
 	ErrBadMessage    = errors.New("mensagem vazia, maior que 100 KiB ou com UTF-8 inválido")
+	ErrOverBudget    = errors.New("limite mensal de uso atingido")
+	ErrUsageWindow   = errors.New("a assinatura está perto do limite da janela de uso; aguarde ela renovar")
 	ErrShuttingDown  = errors.New("o servidor está encerrando")
 )
 

@@ -7,12 +7,12 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 ## Pronto
 
 - Fases 0, 1 e 2 completas.
-- Fase 3: cadastro de agentes, serviço de execuções, executor `claude -p`, conversas persistidas, WebSocket `/ws`, limites de execuções simultâneas, turnos e duração.
-- Teste de ponta a ponta com o executor `fake` (`cmd/regente/conversations_e2e_test.go`): criar agente, enviar mensagem, receber o streaming, retomar a sessão e cancelar no meio.
+- Fase 3: cadastro de agentes, serviço de execuções, executor `claude -p`, conversas persistidas, WebSocket `/ws`, limites de execuções simultâneas, turnos e duração, registro de uso e limites mensais (`budget`).
+- Teste de ponta a ponta com o executor `fake` (`cmd/regente/conversations_e2e_test.go`): criar agente, enviar mensagem, receber o streaming, retomar a sessão, cancelar no meio e bater no limite de uso.
 
 ## Falta na Fase 3
 
-- `budget`: consulta de uso por execução, agente e pessoa, e limites.
+- Aprovação da [ADR-018](adr/ADR-018-uso-e-orcamento.md) (uso e orçamento), hoje como Proposta.
 - Teste manual com o `claude` real pelo servidor (consome assinatura: pedir antes).
 
 ## Próximas fases
@@ -21,6 +21,7 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 
 ## Pendências conhecidas
 
+- O uso é gravado por execução, mas a API só o mostra somado por agente e por mês.
 - Sem política ainda, o executor real recusa qualquer ferramenta que precise de permissão (fail-closed).
 - WebSocket: uma rajada de mais de ~256 eventos sem pausa pode desconectar um cliente saudável (o ritmo real do modelo fica bem abaixo). Se aparecer, agrupar os deltas.
 - `GET /api/conversations/{id}` limita o número de mensagens (500), não o tamanho: conversas com mensagens enormes geram respostas grandes. A UI deve paginar com `limit`.

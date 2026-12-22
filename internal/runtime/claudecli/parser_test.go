@@ -117,6 +117,21 @@ func TestBasicTextAndUsage(t *testing.T) {
 	if count(evs, runtime.KindRateLimit) != 1 {
 		t.Fatal("rate_limit_event não mapeado")
 	}
+
+}
+
+// Os golden files têm as janelas zeradas pela sanitização; aqui os valores
+// são distintos. O orçamento depende do resetsAt de cada janela (ADR-018).
+func TestRateLimitWindows(t *testing.T) {
+	evs, err := NewParser(nil).Feed([]byte(`{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":100,
+		"unifiedWindows":{"five_hour":{"utilization":0.67,"resetsAt":100},"seven_day":{"utilization":0.61}}}}`))
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("%v %v", evs, err)
+	}
+	rl := evs[0].RateLimit
+	if rl.FiveHour != 0.67 || rl.SevenDay != 0.61 || rl.FiveHourResetsAt.Unix() != 100 || !rl.SevenDayResetsAt.IsZero() {
+		t.Fatalf("janelas: %+v", rl)
+	}
 }
 
 func TestToolCallsAndDenials(t *testing.T) {

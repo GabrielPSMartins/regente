@@ -30,6 +30,7 @@ const (
 	EnvExecutor    = "REGENTE_EXECUTOR"
 	EnvClaudeBin   = "REGENTE_CLAUDE_BIN"
 	EnvMaxRuns     = "REGENTE_MAX_RUNS_PER_USER"
+	EnvMaxWindow   = "REGENTE_MAX_WINDOW_USAGE"
 )
 
 // Executores de agentes (ADR-014). O padrão é o fake: subir o servidor em
@@ -51,6 +52,7 @@ const (
 	DefaultLogLevel  = "info"
 	DefaultLogFormat = "json"
 	DefaultMaxRuns   = 2
+	DefaultMaxWindow = 90
 	dbFileName       = "regente.db"
 )
 
@@ -73,6 +75,9 @@ type Config struct {
 	Executor   string // "fake" ou "claude"
 	ClaudeBin  string // caminho do claude; vazio = procura no PATH
 	MaxRuns    int    // execuções simultâneas por pessoa
+	// MaxWindowUsage (0 a 1) é a utilização das janelas de 5 h e 7 dias da
+	// assinatura a partir da qual novas execuções esperam (ADR-018).
+	MaxWindowUsage float64
 }
 
 // WorkspacesDir é onde ficam os workspaces dos agentes (fora de repositórios).
@@ -101,6 +106,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 		executor:    envOr(getenv, EnvExecutor, ExecutorFake),
 		claudeBin:   envOr(getenv, EnvClaudeBin, ""),
 		maxRuns:     envOr(getenv, EnvMaxRuns, strconv.Itoa(DefaultMaxRuns)),
+		maxWindow:   envOr(getenv, EnvMaxWindow, strconv.Itoa(DefaultMaxWindow)),
 	}
 
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -117,6 +123,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 	fs.StringVar(&raw.executor, "executor", raw.executor, "fake|claude: quem executa os agentes ("+EnvExecutor+")")
 	fs.StringVar(&raw.claudeBin, "claude-bin", raw.claudeBin, "caminho absoluto do claude; vazio procura no PATH ("+EnvClaudeBin+")")
 	fs.StringVar(&raw.maxRuns, "max-runs-per-user", raw.maxRuns, "execuções simultâneas por pessoa ("+EnvMaxRuns+")")
+	fs.StringVar(&raw.maxWindow, "max-window-usage", raw.maxWindow, "% das janelas da assinatura a partir do qual novas execuções esperam ("+EnvMaxWindow+")")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -128,7 +135,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (Config, err
 
 type rawConfig struct {
 	addr, allowRemote, dataDir, logLevel, logFormat, hosts, keySource, keyFile string
-	runnerUser, executor, claudeBin, maxRuns                                   string
+	runnerUser, executor, claudeBin, maxRuns, maxWindow                        string
 }
 
 func (r rawConfig) validate() (Config, error) {
@@ -198,6 +205,11 @@ func (r rawConfig) validate() (Config, error) {
 		errs = append(errs, fmt.Errorf("%s: esperado um número de 1 a 10", EnvMaxRuns))
 	}
 	c.MaxRuns = n
+	pct, err := strconv.Atoi(r.maxWindow)
+	if err != nil || pct < 1 || pct > 100 {
+		errs = append(errs, fmt.Errorf("%s: esperado um percentual de 1 a 100", EnvMaxWindow))
+	}
+	c.MaxWindowUsage = float64(pct) / 100
 
 	hosts, err := allowedHosts(r.addr, r.hosts)
 	if err != nil {

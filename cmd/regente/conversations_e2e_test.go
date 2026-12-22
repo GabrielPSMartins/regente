@@ -264,4 +264,24 @@ func TestConversationEndToEnd(t *testing.T) {
 	}
 	h.call("DELETE", path, "", 204, nil)
 	h.call("GET", path, "", 404, nil)
+
+	// 4. Apagar a conversa não apaga o consumo; limite atingido recusa com 429.
+	var use struct {
+		Total struct {
+			Runs         int   `json:"runs"`
+			OutputTokens int64 `json:"output_tokens"`
+		} `json:"total"`
+		Windows *struct{} `json:"windows"`
+	}
+	h.call("GET", "/api/usage", "", 200, &use)
+	if use.Total.Runs != 3 || use.Total.OutputTokens == 0 || use.Windows == nil {
+		t.Fatalf("uso: %+v", use)
+	}
+	h.call("PUT", "/api/budgets", `{"agent_id":"`+agent.ID+`","monthly_usd":0}`, 204, nil)
+	h.call("POST", "/api/conversations", `{"agent_id":"`+agent.ID+`"}`, 201, &conv)
+	path = "/api/conversations/" + conv.ID
+	h.call("POST", path+"/messages", `{"content":"oi"}`, 429, nil)
+	h.call("DELETE", "/api/budgets?agent_id="+agent.ID, "", 204, nil)
+	h.call("POST", path+"/messages", `{"content":"oi"}`, 202, nil)
+	h.waitMessages(path, 2)
 }

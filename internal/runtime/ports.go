@@ -58,5 +58,23 @@ type Publisher interface {
 	Publish(topic string, ev Event) int
 }
 
+// UsageGate confere o orçamento antes de executar e registra o consumo no
+// fim (port para o módulo budget, ADR-018). As chamadas são síncronas: o
+// consumo não passa pelo event bus, que pode perder eventos (ADR-010).
+type UsageGate interface {
+	// CheckStart devolve ErrOverBudget ou ErrUsageWindow para recusar.
+	// Qualquer outro erro também impede a execução.
+	CheckStart(ctx context.Context, ownerID, agentID string) error
+	RecordUsage(ctx context.Context, u UsageRecord) error
+	ObserveRateLimit(ownerID string, rl RateLimit)
+}
+
+// UsageRecord é o consumo de uma execução terminada.
+type UsageRecord struct {
+	RunID, OwnerID, AgentID string
+	FinishedAt              time.Time
+	Result                  RunFinished
+}
+
 // RunTopic é o tópico do event bus de uma execução.
 func RunTopic(runID string) string { return "run:" + runID }

@@ -3,7 +3,7 @@
 > Orquestrador de agentes Claude, escrito em Go, para uso pessoal de duas pessoas.
 > "Regente" é nome provisório: quem rege conduz a orquestra.
 
-**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos, o cadastro de agentes e as conversas com streaming por WebSocket, tudo pela API. Ainda não há limites de uso, aprovações nem interface web. Detalhes em [`docs/estado.md`](docs/estado.md).
+**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos, o cadastro de agentes e as conversas com streaming por WebSocket, tudo pela API. Há registro de uso e limites mensais por pessoa e por agente. Ainda não há aprovações nem interface web. Detalhes em [`docs/estado.md`](docs/estado.md).
 
 ---
 
@@ -43,7 +43,7 @@ Também haverá o **Maestro**: um agente coordenador. Você descreve o que quer 
 | 0 | Fundamentos, ADRs, modelo de ameaças, spike do `claude -p` | ✅ |
 | 1 | Esqueleto: config, logs com redação, SQLite + migrações, HTTP seguro, event bus | ✅ |
 | 2 | Login (argon2id + TOTP), sessões, CSRF, auditoria HMAC, cofre AES-256-GCM | ✅ |
-| 3 | Runtime de agentes: cadastro ✅, serviço de execuções ✅, executor `claude -p` ✅, conversas ✅, WebSocket ✅, uso (budget) | 🚧 |
+| 3 | Runtime de agentes: cadastro ✅, serviço de execuções ✅, executor `claude -p` ✅, conversas ✅, WebSocket ✅, uso e limites ✅ | 🚧 |
 | 4 | Política (allow/ask/deny) e aprovações | — |
 | 5 | Interface web | — |
 | 6 | MCP (cliente e servidor) · 6.5 Maestro | — |
@@ -100,6 +100,7 @@ Flags têm precedência sobre variáveis de ambiente (`regente serve -h` lista t
 | `REGENTE_EXECUTOR` | `fake` | `fake` (sem custo) ou `claude` (CLI real) |
 | `REGENTE_CLAUDE_BIN` | — | caminho absoluto do `claude`; vazio procura no `PATH` |
 | `REGENTE_MAX_RUNS_PER_USER` | `2` | execuções simultâneas por pessoa (1 a 10) |
+| `REGENTE_MAX_WINDOW_USAGE` | `90` | % das janelas de 5 h e 7 dias da assinatura a partir do qual novas execuções esperam |
 | `REGENTE_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `REGENTE_LOG_FORMAT` | `json` | `json` ou `text` |
 
@@ -117,6 +118,8 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | 🔒 `POST /api/conversations/{id}/messages` | `{content}` → 202 com `run_id`; a resposta chega pelo `/ws` |
 | 🔒 `POST /api/conversations/{id}/cancel` | interrompe a resposta; o texto parcial fica gravado |
 | 🔒 `GET /ws` | WebSocket: eventos das conversas assinadas |
+| 🔒 `GET /api/usage?month=AAAA-MM` | seu consumo no mês (UTC), por agente, e as janelas da assinatura |
+| 🔒 `GET/PUT /api/budgets` · `DELETE /api/budgets?agent_id=` | limites mensais: `{agent_id?, monthly_usd}`; sem `agent_id` = total da pessoa |
 | 🔒 `GET/POST /api/secrets` · `PUT/DELETE /api/secrets/{id}` | cofre; **nenhuma rota devolve o valor** de um segredo |
 | 🔒 admin `GET /api/audit?after=&limit=` · `GET /api/audit/verify` | auditoria paginada · verificação da cadeia |
 
@@ -128,6 +131,10 @@ O cliente envia `{"type":"subscribe","conversation_id":"..."}` (ou `unsubscribe`
 - A resposta é gravada logo **depois** do `run_finished`; a conversa está livre quando `active_run_id` some do `GET`. Enviar antes disso responde 409.
 - `Origin` diferente do `Host` é recusado. Logout, expiração da sessão ou usuário desativado fecham a conexão em até 15 s. Cliente lento também é desconectado: reconecte e recarregue a conversa.
 - Limites: 20 conexões por usuário (acima disso, 429) e 16 conversas assinadas por conexão.
+
+#### Uso e limites
+
+`cost_usd` é uma **estimativa a preço de lista**, não uma cobrança. O limite é conferido antes de cada execução (atingido → 429), então a última execução pode ultrapassá-lo. `unmetered_runs` conta execuções que terminaram sem o CLI informar consumo. Detalhes na [ADR-018](docs/adr/ADR-018-uso-e-orcamento.md).
 
 ## Stack
 

@@ -27,6 +27,8 @@ var (
 	ErrRunNotFound   = errors.New("execução não encontrada")
 	ErrBadPrompt     = errors.New("mensagem vazia, maior que 100 KiB ou com UTF-8 inválido")
 	ErrShuttingDown  = errors.New("o servidor está encerrando")
+	ErrOverBudget    = errors.New("limite mensal de uso atingido")
+	ErrUsageWindow   = errors.New("a assinatura está perto do limite da janela de uso; aguarde ela renovar")
 )
 
 // MaxPromptSize limita o tamanho de uma mensagem.
@@ -87,6 +89,7 @@ type Service struct {
 	cfg     Config
 	agents  AgentSource
 	runners RunnerRegistry
+	usage   UsageGate
 	pub     Publisher
 	audit   auditlog.Logger
 	log     *slog.Logger
@@ -100,12 +103,12 @@ type Service struct {
 }
 
 // NewService cria o serviço.
-func NewService(cfg Config, agents AgentSource, runners RunnerRegistry, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
+func NewService(cfg Config, agents AgentSource, runners RunnerRegistry, usage UsageGate, pub Publisher, audit auditlog.Logger, log *slog.Logger) *Service {
 	if cfg.MaxConcurrentPerUser <= 0 {
 		cfg.MaxConcurrentPerUser = 2
 	}
 	return &Service{
-		cfg: cfg, agents: agents, runners: runners, pub: pub, audit: audit, log: log, now: time.Now,
+		cfg: cfg, agents: agents, runners: runners, usage: usage, pub: pub, audit: audit, log: log, now: time.Now,
 		runs: map[string]*Run{}, perUser: map[string]int{},
 	}
 }
@@ -117,7 +120,8 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (*Run, error) {
 	target := "agent:" + req.AgentID
 	if err != nil {
 		out := auditlog.Failure
-		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoRunner) || errors.Is(err, ErrTooManyRuns) {
+		if errors.Is(err, ErrForbidden) || errors.Is(err, ErrNoRunner) || errors.Is(err, ErrTooManyRuns) ||
+			errors.Is(err, ErrOverBudget) || errors.Is(err, ErrUsageWindow) {
 			out = auditlog.Denied
 		}
 		return nil, errors.Join(err, s.audit.Record(ctx, auditlog.Entry{Actor: "user:" + req.UserID, Action: "run.start",
@@ -161,6 +165,9 @@ func (s *Service) prepare(ctx context.Context, req StartRequest) (*Run, RunSpec,
 	// Regra 1 do projeto: só executa com a assinatura de quem é dono do agente.
 	exec, err := s.runners.RunnerFor(ctx, a.Owner)
 	if err != nil {
+		return nil, RunSpec{}, 0, err
+	}
+	if err := s.usage.CheckStart(ctx, a.Owner, a.ID); err != nil {
 		return nil, RunSpec{}, 0, err
 	}
 	if req.ResumeExecutor != exec.Name() {
@@ -208,6 +215,10 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 			if ev.Started != nil {
 				started = *ev.Started
 			}
+		case KindRateLimit:
+			if ev.RateLimit != nil {
+				s.usage.ObserveRateLimit(spec.OwnerID, *ev.RateLimit)
+			}
 		case KindTextDelta:
 			if text.Len() < MaxResultSize {
 				text.WriteString(ev.Text)
@@ -233,6 +244,14 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	if res.DurationMS == 0 {
 		res.DurationMS = s.now().Sub(run.StartedAt).Milliseconds()
 	}
+
+	actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer acancel()
+	// Antes do run_finished: quem recebe o evento já encontra o consumo gravado.
+	if err := s.usage.RecordUsage(actx, UsageRecord{RunID: run.ID, OwnerID: spec.OwnerID, AgentID: run.AgentID,
+		FinishedAt: s.now().UTC(), Result: res}); err != nil {
+		s.log.Error("registrar consumo", "run_id", run.ID, "err", err)
+	}
 	seq++
 	s.publish(run, Event{RunID: run.ID, Seq: seq, Time: s.now().UTC(), Kind: KindRunFinished, Finished: &res})
 
@@ -240,8 +259,6 @@ func (s *Service) execute(ctx context.Context, cancel context.CancelFunc, run *R
 	if res.Status != StatusCompleted {
 		out = auditlog.Failure
 	}
-	actx, acancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer acancel()
 	if err := s.audit.Record(actx, auditlog.Entry{Actor: "agent:" + run.AgentID, Action: "run.finish", Target: "run:" + run.ID,
 		Outcome: out, Details: map[string]string{
 			"status": string(res.Status), "turns": strconv.Itoa(res.NumTurns),

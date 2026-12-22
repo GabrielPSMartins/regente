@@ -55,7 +55,8 @@ func (s *Service) Recover(ctx context.Context) error {
 func (s *Service) record(ctx context.Context, userID, action, target string, err error, details map[string]string) error {
 	out := auditlog.Success
 	switch {
-	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNoRunner), errors.Is(err, ErrTooManyRuns):
+	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNoRunner), errors.Is(err, ErrTooManyRuns),
+		errors.Is(err, ErrOverBudget), errors.Is(err, ErrUsageWindow):
 		out = auditlog.Denied
 	case err != nil:
 		out = auditlog.Failure

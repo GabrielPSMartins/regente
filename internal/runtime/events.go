@@ -59,10 +59,12 @@ type Denial struct {
 
 // RateLimit é a utilização da assinatura informada pelo CLI (0 a 1).
 type RateLimit struct {
-	Status   string    `json:"status"`
-	FiveHour float64   `json:"five_hour"`
-	SevenDay float64   `json:"seven_day"`
-	ResetsAt time.Time `json:"resets_at,omitzero"`
+	Status           string    `json:"status"`
+	FiveHour         float64   `json:"five_hour"`
+	SevenDay         float64   `json:"seven_day"`
+	ResetsAt         time.Time `json:"resets_at,omitzero"` // da janela que está limitando
+	FiveHourResetsAt time.Time `json:"five_hour_resets_at,omitzero"`
+	SevenDayResetsAt time.Time `json:"seven_day_resets_at,omitzero"`
 }
 
 // Status é como a execução terminou.

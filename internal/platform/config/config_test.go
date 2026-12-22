@@ -22,7 +22,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := Config{Addr: DefaultAddr, DataDir: "/home/x/.local/share/regente", LogLevel: slog.LevelInfo, LogFormat: "json",
 		AllowedHosts: []string{"localhost", "127.0.0.1", "::1"},
 		KeySource:    KeySourceKeyring, KeyFile: "/home/x/.config/regente/master.key",
-		Executor: ExecutorFake, MaxRuns: DefaultMaxRuns}
+		Executor: ExecutorFake, MaxRuns: DefaultMaxRuns, MaxWindowUsage: 0.9}
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
@@ -90,6 +90,9 @@ func TestLoadValidation(t *testing.T) {
 		{name: "executor inválido", env: map[string]string{EnvExecutor: "api"}, wantErr: EnvExecutor},
 		{name: "claude relativo", args: []string{"-claude-bin", "claude"}, wantErr: EnvClaudeBin},
 		{name: "max runs zero", args: []string{"-max-runs-per-user", "0"}, wantErr: EnvMaxRuns},
+		{name: "janela válida", env: map[string]string{EnvMaxWindow: "100"}},
+		{name: "janela zero", args: []string{"-max-window-usage", "0"}, wantErr: EnvMaxWindow},
+		{name: "janela acima de 100", env: map[string]string{EnvMaxWindow: "101"}, wantErr: EnvMaxWindow},
 		{name: "max runs texto", env: map[string]string{EnvMaxRuns: "muitas"}, wantErr: EnvMaxRuns},
 	}
 	for _, tt := range tests {
