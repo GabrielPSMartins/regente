@@ -29,7 +29,9 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 |---|---|---|
 | `feat/fase-3-conversations` (83461dd) | aprovada em testes, segurança e desempenho | a abrir para `development` |
 | `feat/fase-3-budget` (d359201, sai da anterior) | aprovada em testes, segurança e desempenho | depois da anterior |
-| `feat/fase-4-policy` (sai da anterior) | em validação | depois da anterior |
+| `feat/fase-4-policy` (sai da anterior) | aprovada em 1c964bf; os ajustes finais sugeridos na validação só passaram pelos testes | depois da anterior |
+
+Os PRs dependem do `gh` (GitHub CLI) instalado e logado. Depois do último merge: subagente **qa** na `development` e, se aprovar, PR para a `main`.
 
 ## Próximas fases
 

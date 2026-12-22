@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -239,11 +240,14 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 				return a, "padrão de busca sai do workspace"
 			}
 		}
-		if s, ok := str("pattern"); ok && tool == "Glob" {
-			p += "/" + literalPrefix(s) // "fora/*" parte de "fora": resolve os links também
-		}
-		if suspicious(p) {
+		if suspicious(p) { // antes de juntar o padrão: depois, a ponta vira meio
 			return a, "caminho ambíguo: use um caminho direto, sem .."
+		}
+		if s, ok := str("pattern"); ok && tool == "Glob" {
+			if padded(s) {
+				return a, "padrão de busca ambíguo"
+			}
+			p += "/" + literalPrefix(s) // "fora/*" parte de "fora": resolve os links também
 		}
 		rel, err := resolve(p)
 		if err != nil {
@@ -301,7 +305,7 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 // de um link simbólico depende de quem resolve primeiro, e espaços nas pontas
 // podem ser cortados (" /etc/passwd").
 func suspicious(p string) bool {
-	if len(p) > maxPathLen || p != strings.TrimSpace(p) {
+	if len(p) > maxPathLen || padded(p) {
 		return true
 	}
 	for _, seg := range strings.Split(p, "/") {
@@ -312,11 +316,17 @@ func suspicious(p string) bool {
 	return false
 }
 
+// padded: espaço nas pontas, inclusive U+FEFF, que o trim do JavaScript corta
+// e o TrimSpace do Go não.
+func padded(s string) bool {
+	return s != strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' })
+}
+
 // literalPrefix devolve os segmentos do padrão antes do primeiro curinga.
 func literalPrefix(pattern string) string {
 	var out []string
 	for _, seg := range strings.Split(pattern, "/") {
-		if strings.ContainsAny(seg, "*?[{") {
+		if strings.ContainsAny(seg, "*?[{!(") {
 			break
 		}
 		out = append(out, seg)

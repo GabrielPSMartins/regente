@@ -42,3 +42,4 @@ Opção 1 nas duas.
 1. O aprovador devolve em `updatedInput` o caminho absoluto já resolvido, para o CLI usar exatamente o que foi avaliado.
 2. Conferir no spike como o CLI trata links em buscas com curinga (`*/x`), caminhos relativos depois de `cd` e redirecionamentos do WebFetch.
 3. Impedir que o git aceite o próprio workspace como repositório (`HEAD`, `config`, `refs` na raiz): `safe.bareRepository=explicit` no ambiente do processo.
+4. Conferir a sintaxe de Glob do CLI (nome sem `/` casa em qualquer nível?) e se, no Linux, Glob e Grep só existem quando citados em `--tools`. Sem eles, o modelo busca por `find`/`grep` via Bash e as regras de busca não têm efeito.
