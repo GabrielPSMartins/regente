@@ -3,7 +3,7 @@
 > Orquestrador de agentes Claude, escrito em Go, para uso pessoal de duas pessoas.
 > "Regente" é nome provisório: quem rege conduz a orquestra.
 
-**Status:** Fase 3 em andamento (runtime de agentes). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos, o cadastro de agentes e as conversas com streaming por WebSocket, tudo pela API. Há registro de uso e limites mensais por pessoa e por agente. A política dos agentes já pode ser configurada e simulada, mas os agentes ainda só conversam: nenhuma ferramenta está ligada. Ainda não há aprovações nem interface web. Detalhes em [`docs/estado.md`](docs/estado.md).
+**Status:** Fase 4 em andamento (política e aprovações). Já funcionam o servidor, o login com senha e TOTP, a auditoria à prova de adulteração, o cofre de segredos, o cadastro de agentes e as conversas com streaming por WebSocket, tudo pela API. Há registro de uso e limites mensais por pessoa e por agente. A política dos agentes já pode ser configurada e simulada, mas os agentes ainda só conversam: nenhuma ferramenta está ligada. Ainda não há aprovações nem interface web. Detalhes em [`docs/estado.md`](docs/estado.md).
 
 ---
 
@@ -120,7 +120,7 @@ Tudo em JSON. Rotas marcadas com 🔒 exigem o cookie de sessão; métodos que a
 | 🔒 `GET /ws` | WebSocket: eventos das conversas assinadas |
 | 🔒 `GET /api/usage?month=AAAA-MM` | seu consumo no mês (UTC), por agente, e as janelas da assinatura |
 | 🔒 `GET/PUT /api/budgets` · `DELETE /api/budgets?agent_id=` | limites mensais: `{agent_id?, monthly_usd}`; sem `agent_id` = total da pessoa |
-| 🔒 `GET/PUT /api/agents/{id}/policy` | nível (`ask` ou `workspace`) e regras do agente |
+| 🔒 `GET/PUT /api/agents/{id}/policy` | lê o nível e as regras · troca o nível (`{level}`: `ask` ou `workspace`) |
 | 🔒 `POST /api/agents/{id}/policy/rules` · `DELETE /api/agents/{id}/policy/rules/{rule}` | regras: `{tool, scope, decision}`; a mais restritiva vence ([ADR-019](docs/adr/ADR-019-motor-de-politica.md)) |
 | 🔒 `POST /api/agents/{id}/policy/simulate` | `{tool, input}` → decisão e motivo, sem executar nada |
 | 🔒 `GET/POST /api/secrets` · `PUT/DELETE /api/secrets/{id}` | cofre; **nenhuma rota devolve o valor** de um segredo |

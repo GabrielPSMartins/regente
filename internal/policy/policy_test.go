@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/GabrielPSMartins/regente/internal/platform/auditlog"
 	"github.com/GabrielPSMartins/regente/internal/platform/db"
@@ -68,6 +69,9 @@ func TestDecide(t *testing.T) {
 	allowAll := []Rule{rule("Read", "", Allow), rule("Write", "", Allow), rule("Bash", "", Allow), rule("Glob", "", Allow), rule("WebFetch", "", Allow)}
 	goTest := []Rule{rule("Bash", "go test ./...", Allow), rule("Bash", "git *", Allow), rule("Bash", "git push *", Deny)}
 
+	noSecrets := []Rule{rule("Grep", "secrets/**", Deny), rule("Glob", "secrets/**", Deny)}
+	web := []Rule{rule("WebFetch", "", Allow), rule("WebFetch", "evil.com", Deny), rule("WebFetch", "127.0.0.1", Deny)}
+
 	for _, tc := range []struct {
 		name  string
 		level Level
@@ -112,6 +116,33 @@ func TestDecide(t *testing.T) {
 		{"ferramenta desconhecida", LevelWorkspace, allowAll, "Task", input(t), Deny},
 		{"url com usuário", LevelWorkspace, allowAll, "WebFetch", input(t, "url", "https://go.dev@evil.example"), Deny},
 		{"url de arquivo", LevelWorkspace, allowAll, "WebFetch", input(t, "url", "file:///etc/passwd"), Deny},
+
+		// Reproduções da revisão do PR.
+		{"sobe depois de link", LevelWorkspace, allowAll, "Read", file("fora/../fuga"), Deny},
+		{"sobe por dentro", LevelWorkspace, allowAll, "Read", file("src/../x"), Deny},
+		{"espaço antes do absoluto", LevelWorkspace, allowAll, "Read", file(" /etc/passwd"), Deny},
+		{"glob por link para fora", LevelWorkspace, allowAll, "Glob", input(t, "pattern", "fora/*"), Deny},
+		{"glob literal por link", LevelWorkspace, allowAll, "Glob", input(t, "path", "src", "pattern", "../fora/x"), Deny},
+		{"grep passa por pasta negada", LevelWorkspace, noSecrets, "Grep", input(t, "pattern", "x"), Ask},
+		{"grep com filtro na pasta negada", LevelWorkspace, noSecrets, "Grep", input(t, "pattern", "x", "glob", "secrets/**"), Ask},
+		{"grep na pasta negada", LevelWorkspace, noSecrets, "Grep", input(t, "pattern", "x", "path", "secrets/a"), Deny},
+		{"glob na pasta negada", LevelWorkspace, noSecrets, "Glob", input(t, "pattern", "secrets/**"), Deny},
+		{"glob passa por pasta negada", LevelWorkspace, append(noSecrets, rule("Glob", "", Allow)), "Glob", input(t, "pattern", "**"), Ask},
+		{"grep em outra pasta", LevelWorkspace, noSecrets, "Grep", input(t, "pattern", "x", "path", "src"), Allow},
+		{"grep em pasta parecida", LevelWorkspace, noSecrets, "Grep", input(t, "pattern", "x", "path", "secrets2"), Allow},
+		{"host unicode", LevelAsk, web, "WebFetch", input(t, "url", "https://ｅvil.com"), Deny},
+		{"host com ponto unicode", LevelAsk, web, "WebFetch", input(t, "url", "https://evil。com"), Deny},
+		{"host com hífen invisível", LevelAsk, web, "WebFetch", input(t, "url", "https://ev\u00adil.com"), Deny},
+		{"ipv4 decimal", LevelAsk, web, "WebFetch", input(t, "url", "http://2130706433/"), Deny},
+		{"ipv4 curto", LevelAsk, web, "WebFetch", input(t, "url", "http://127.1/"), Deny},
+		{"ipv4 hexadecimal", LevelAsk, web, "WebFetch", input(t, "url", "http://0x7f.0.0.1/"), Deny},
+		{"ipv4 negado", LevelAsk, web, "WebFetch", input(t, "url", "http://127.0.0.1:8080/"), Deny},
+		{"ipv4 canônico", LevelAsk, web, "WebFetch", input(t, "url", "http://10.0.0.1/"), Allow},
+		{"ipv6 pergunta", LevelAsk, web, "WebFetch", input(t, "url", "http://[::1]/"), Ask},
+		{"redirecionamento não esconde negação", LevelAsk, []Rule{rule("Bash", "git push", Deny)}, "Bash", cmd("git push > x"), Deny},
+		{"opção extra não esconde negação", LevelAsk, []Rule{rule("Bash", "git push", Deny)}, "Bash", json.RawMessage(`{"command":"git push","x":1}`), Deny},
+		{"comando gigante", LevelAsk, allowAll, "Bash", cmd(strings.Repeat("a;", maxCommandLen)), Deny},
+		{"caminho gigante", LevelWorkspace, allowAll, "Read", file(strings.Repeat("a/", maxPathLen)), Deny},
 
 		// Comandos.
 		{"comando exato", LevelAsk, goTest, "Bash", cmd("go test ./..."), Allow},
@@ -162,6 +193,9 @@ func TestRuleValidation(t *testing.T) {
 		{Tool: "Bash", Scope: "ls ", Decision: Allow}, {Tool: "Read", Scope: "../x", Decision: Allow}, {Tool: "Read", Scope: "/etc", Decision: Allow},
 		{Tool: "Read", Scope: "[", Decision: Allow}, {Tool: "Read", Scope: strings.Repeat("a", 501), Decision: Allow},
 		{Tool: "WebFetch", Scope: "https://go.dev", Decision: Allow}, {Tool: "WebFetch", Scope: "*", Decision: Allow},
+		{Tool: "Read", Scope: "src/[a/b]", Decision: Deny}, {Tool: "Read", Scope: `src\/x.go`, Decision: Deny},
+		{Tool: "Read", Scope: "src/**.env", Decision: Deny}, {Tool: "Read", Scope: "**/a/**/b/**/c/**/d/**", Decision: Deny},
+		{Tool: "Grep", Scope: "secrets", Decision: Deny}, {Tool: "Glob", Scope: "a/*/**", Decision: Deny}, {Tool: "Glob", Scope: "**", Decision: Deny},
 		{Tool: "mcp__*", Decision: Allow}, {Tool: "mcp__github__x", Scope: "y", Decision: Allow},
 	} {
 		if err := r.validate(); !errors.Is(err, ErrInvalidRule) {
@@ -170,16 +204,42 @@ func TestRuleValidation(t *testing.T) {
 	}
 }
 
+// TestDecideCostIsBounded: a entrada vem do modelo; a pior aceita, com o
+// máximo de regras, não pode ocupar a CPU por muito tempo.
+func TestDecideCostIsBounded(t *testing.T) {
+	p := Policy{Level: LevelAsk}
+	for i := range MaxRules / 2 {
+		n := strconv.Itoa(i)
+		p.Rules = append(p.Rules, Rule{Tool: "Bash", Scope: "cmd" + n + " *", Decision: Deny},
+			Rule{Tool: "Read", Scope: "**/x/**/y/**/z/**/" + n, Decision: Deny})
+	}
+	same := func(p string) (string, error) { return p, nil }
+	start := time.Now()
+	p.decide("Bash", input(t, "command", strings.Repeat("a;", maxCommandLen/2)), same)
+	p.decide("Read", input(t, "file_path", strings.Repeat("x/", maxPathLen/2-1)+"x"), same)
+	if d := time.Since(start); d > 2*time.Second { // folga para o race detector em máquina ocupada
+		t.Fatalf("decide levou %v", d)
+	}
+}
+
 func FuzzDecide(f *testing.F) {
 	f.Add("Bash", `{"command":"ls; id"}`)
 	f.Add("Read", `{"file_path":"../../etc/passwd"}`)
 	f.Add("Glob", `{"pattern":"{a,b}/**"}`)
+	f.Add("Grep", `{"pattern":"x","path":"a/../b"}`)
 	ws := DirWorkspaces{Root: f.TempDir()}
 	p := Policy{Level: LevelWorkspace, Rules: []Rule{{Tool: "Bash", Decision: Allow}}}
 	f.Fuzz(func(t *testing.T, tool, in string) {
 		v := p.decide(tool, json.RawMessage(in), func(p string) (string, error) { return ws.Resolve("a1", p) })
 		if v.Decision != Allow {
 			return
+		}
+		if m := map[string]any{}; json.Unmarshal([]byte(in), &m) == nil {
+			for _, k := range []string{"file_path", "path"} {
+				if s, _ := m[k].(string); tool != "Bash" && strings.Contains("/"+s+"/", "/../") {
+					t.Fatalf("liberou %s com %q", tool, s)
+				}
+			}
 		}
 		// Se liberou um comando, ele não tem nada que o shell interprete.
 		var m map[string]any

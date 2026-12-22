@@ -24,8 +24,8 @@ A Fase 4 dá ferramentas aos agentes. Cada chamada chega pelo `--permission-prom
 Opção 1 nas duas.
 
 - **Nível por agente**, usado quando nenhuma regra casa: `ask` (padrão) pergunta tudo; `workspace` libera ler e escrever arquivos no workspace e pergunta o resto. "Acesso total" fica para quando houver container (Fase 10).
-- **Travas fixas**, que nenhuma regra afrouxa: caminho fora do workspace (links simbólicos resolvidos), ferramenta desconhecida sem regra, entrada malformada e escrita em `.claude`, `.mcp.json` e `.git` (o CLI e o git executam o que está ali).
-- **Escopo da regra:** arquivos por glob relativo ao workspace (`src/**`); comando exato, ou prefixo com ` *` no fim (`go test *`); domínio exato ou `*.exemplo.com`. Vazio casa tudo.
+- **Travas fixas**, que nenhuma regra afrouxa: caminho fora do workspace (links simbólicos resolvidos) ou com `..`, domínio em grafia não canônica (Unicode, IPv4 abreviado), ferramenta desconhecida sem regra, entrada malformada ou grande demais e escrita em `.claude`, `.mcp.json` e `.git` (o CLI e o git executam o que está ali).
+- **Escopo da regra:** arquivos por glob relativo ao workspace, com `*`, `?` e `**` (`src/**`); buscas (Glob, Grep) por pasta inteira (`secrets/**`), e uma busca que parte de cima de uma pasta restrita pergunta; comando exato, ou prefixo com ` *` no fim (`go test *`); domínio exato ou `*.exemplo.com`. Vazio casa tudo.
 - **Simulador** usa o mesmo código da decisão real.
 
 ## Consequências
@@ -35,3 +35,10 @@ Opção 1 nas duas.
 - (−) `go test *` libera todos os argumentos, inclusive os perigosos (`-exec`). Preferir comandos exatos; a UI deve avisar.
 - (−) Negar um comando não impede o mesmo efeito por outro caminho (`sh script.sh`). O que protege é o padrão perguntar, não a lista de negação.
 - (−) Entre a decisão e a execução, um link simbólico pode mudar. O isolamento definitivo é o container.
+- (−) Cada regra vale para uma ferramenta: negar `Read` numa pasta não nega `Grep` nela. A regra casa o caminho real, não o nome do link. `*.exemplo.com` não cobre `exemplo.com`, e a porta é ignorada.
+
+## Antes de ligar ao executor
+
+1. O aprovador devolve em `updatedInput` o caminho absoluto já resolvido, para o CLI usar exatamente o que foi avaliado.
+2. Conferir no spike como o CLI trata links em buscas com curinga (`*/x`), caminhos relativos depois de `cd` e redirecionamentos do WebFetch.
+3. Impedir que o git aceite o próprio workspace como repositório (`HEAD`, `config`, `refs` na raiz): `safe.bareRepository=explicit` no ambiente do processo.

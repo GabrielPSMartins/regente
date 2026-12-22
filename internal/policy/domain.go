@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,7 +29,14 @@ var (
 // MaxRules limita as regras de um agente.
 const MaxRules = 200
 
-const maxScopeLen = 500
+// Limites das entradas, que vêm do modelo. Acima deles a resposta é negar:
+// truncar poderia esconder o trecho que uma regra negaria.
+const (
+	maxScopeLen   = 500
+	maxDoubleStar = 4
+	maxPathLen    = 4096
+	maxCommandLen = 16 << 10
+)
 
 // Decision é o resultado da política.
 type Decision string
@@ -89,6 +98,7 @@ type kind int
 const (
 	kindUnknown kind = iota
 	kindRead
+	kindSearch
 	kindWrite
 	kindCommand
 	kindWeb
@@ -103,13 +113,16 @@ var (
 	// libera o comando (ADR-019).
 	simpleCommand = regexp.MustCompile(`^[A-Za-z0-9_./:@%+,-]+( [A-Za-z0-9_./:@%+,=-]+)*$`)
 	simpleBraces  = regexp.MustCompile(`\{[A-Za-z0-9_*-]+(,[A-Za-z0-9_*-]+)*\}`)
+	numericHost   = regexp.MustCompile(`(^|\.)([0-9]+|0x[0-9a-f]*)$`) // termina em número: o cliente lê como IPv4
 	hostPattern   = regexp.MustCompile(`^(\*\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 )
 
 func kindOf(tool string) kind {
 	switch tool {
-	case "Read", "Glob", "Grep":
+	case "Read":
 		return kindRead
+	case "Glob", "Grep":
+		return kindSearch
 	case "Write", "Edit", "NotebookEdit":
 		return kindWrite
 	case "Bash":
@@ -141,11 +154,12 @@ func (r Rule) validate() error {
 	var ok bool
 	switch kindOf(r.Tool) {
 	case kindRead, kindWrite:
-		ok = r.Scope == "" || (path.Clean(r.Scope) == r.Scope && !path.IsAbs(r.Scope) && r.Scope != ".." && !strings.HasPrefix(r.Scope, "../"))
-		if ok {
-			_, err := path.Match(strings.ReplaceAll(r.Scope, "**", "x"), "")
-			ok = err == nil
-		}
+		ok = r.Scope == "" || validGlob(r.Scope)
+	case kindSearch:
+		// Uma busca alcança tudo abaixo de onde começa, então o escopo é
+		// sempre uma pasta inteira.
+		dir, isDir := strings.CutSuffix(r.Scope, "/**")
+		ok = r.Scope == "" || (isDir && validGlob(dir) && !strings.ContainsAny(dir, "*?"))
 	case kindCommand:
 		ok = r.Scope == "" || simpleCommand.MatchString(strings.TrimSuffix(r.Scope, " *"))
 	case kindWeb:
@@ -159,12 +173,33 @@ func (r Rule) validate() error {
 	return nil
 }
 
+// validGlob aceita caminhos relativos limpos com "*", "?" e "**" (este só
+// como segmento inteiro). Classes ([...]) e escapes ficam de fora: um padrão
+// que não casa como a pessoa espera é uma negação que não nega.
+func validGlob(g string) bool {
+	if g == "" || path.Clean(g) != g || path.IsAbs(g) || strings.ContainsAny(g, `[]\`) {
+		return false
+	}
+	stars := 0
+	for _, seg := range strings.Split(g, "/") {
+		if seg == "**" {
+			stars++
+		} else if seg == ".." || strings.Contains(seg, "**") {
+			return false
+		}
+	}
+	return stars <= maxDoubleStar
+}
+
 // action é uma chamada de ferramenta já interpretada.
 type action struct {
 	kind   kind
 	tool   string
-	target string // caminho relativo ao workspace, comando ou domínio
-	simple bool   // comando sem metacaracteres de shell
+	target string // caminho relativo ao workspace (nas buscas, a pasta inicial), comando ou domínio
+	// parts são os comandos de um comando composto, para achar negações.
+	parts []string
+	// noAllow: nenhuma regra libera (comando composto, IPv6...); no máximo pergunta.
+	noAllow bool
 }
 
 // PathResolver converte o caminho pedido em caminho relativo ao workspace,
@@ -183,26 +218,32 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 	str := func(k string) (string, bool) { s, ok := in[k].(string); return s, ok && s != "" }
 
 	switch a.kind {
-	case kindRead, kindWrite:
-		key, required := "file_path", true
-		switch tool {
-		case "Glob", "Grep":
-			key, required = "path", false // ausente = diretório de trabalho
-		case "NotebookEdit":
+	case kindRead, kindSearch, kindWrite:
+		key := "file_path"
+		switch {
+		case a.kind == kindSearch:
+			key = "path"
+		case tool == "NotebookEdit":
 			key = "notebook_path"
 		}
 		p, ok := str(key)
 		if !ok {
-			if _, present := in[key]; required || present {
+			if _, present := in[key]; a.kind != kindSearch || present {
 				return a, "caminho ausente ou inválido"
 			}
-			p = "."
+			p = "." // busca sem caminho parte do diretório de trabalho
 		}
-		// O padrão de busca também pode apontar para fora.
+		// O filtro do Grep e o padrão do Glob também podem apontar para fora.
 		for _, k := range []string{"pattern", "glob"} {
 			if s, ok := str(k); ok && (k == "glob" || tool == "Glob") && escapes(s) {
 				return a, "padrão de busca sai do workspace"
 			}
+		}
+		if s, ok := str("pattern"); ok && tool == "Glob" {
+			p += "/" + literalPrefix(s) // "fora/*" parte de "fora": resolve os links também
+		}
+		if suspicious(p) {
+			return a, "caminho ambíguo: use um caminho direto, sem .."
 		}
 		rel, err := resolve(p)
 		if err != nil {
@@ -217,12 +258,21 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 		if !ok {
 			return a, "comando ausente"
 		}
-		a.target, a.simple = c, simpleCommand.MatchString(c)
+		if len(c) > maxCommandLen {
+			return a, "comando grande demais"
+		}
+		a.target, a.noAllow = c, !simpleCommand.MatchString(c)
+		if a.noAllow {
+			for _, seg := range strings.FieldsFunc(c, func(r rune) bool { return strings.ContainsRune(";&|()<>`\n{}", r) }) {
+				a.parts = append(a.parts, strings.Join(strings.Fields(seg), " "))
+			}
+		}
 		for k := range in {
 			switch k {
 			case "command", "description", "timeout", "run_in_background":
 			default: // ex.: desligar sandbox. Opção que não conhecemos pede pessoa.
-				a.simple = false
+				a.noAllow = true
+				a.parts = append(a.parts, c)
 			}
 		}
 	case kindWeb:
@@ -232,9 +282,46 @@ func parse(tool string, input json.RawMessage, resolve PathResolver) (a action, 
 			return a, "URL inválida"
 		}
 		a.target = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		ip, err := netip.ParseAddr(a.target)
+		switch {
+		case err == nil && ip.Is4():
+		case err == nil: // IPv6 tem muitas grafias e não cabe numa regra
+			a.noAllow = true
+		case !hostPattern.MatchString(a.target) || strings.HasPrefix(a.target, "*") || numericHost.MatchString(a.target):
+			// O cliente converteria "ｅvil.com" em evil.com e 127.1 em 127.0.0.1,
+			// e a regra que nega o destino não casaria.
+			return a, "domínio em grafia não canônica"
+		}
 	case kindMCP, kindUnknown:
 	}
 	return a, ""
+}
+
+// suspicious recusa caminhos que o CLI pode ler diferente de nós: ".." depois
+// de um link simbólico depende de quem resolve primeiro, e espaços nas pontas
+// podem ser cortados (" /etc/passwd").
+func suspicious(p string) bool {
+	if len(p) > maxPathLen || p != strings.TrimSpace(p) {
+		return true
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// literalPrefix devolve os segmentos do padrão antes do primeiro curinga.
+func literalPrefix(pattern string) string {
+	var out []string
+	for _, seg := range strings.Split(pattern, "/") {
+		if strings.ContainsAny(seg, "*?[{") {
+			break
+		}
+		out = append(out, seg)
+	}
+	return strings.Join(out, "/")
 }
 
 // escapes informa se um padrão de busca pode sair do workspace. Chaves só
@@ -273,17 +360,12 @@ func (r Rule) matches(a action) bool {
 	case kindRead, kindWrite:
 		return globMatch(strings.Split(r.Scope, "/"), strings.Split(a.target, "/"))
 	case kindCommand:
-		if a.simple {
+		if !a.noAllow {
 			return commandMatch(r.Scope, a.target)
 		}
-		// Comando composto: regra de allow não chega aqui (decide a barra);
-		// para negar ou perguntar, procura o comando em cada parte.
-		for _, seg := range strings.FieldsFunc(a.target, func(c rune) bool { return strings.ContainsRune(";&|()`\n{}", c) }) {
-			if commandMatch(r.Scope, strings.Join(strings.Fields(seg), " ")) {
-				return true
-			}
-		}
-		return false
+		return slices.ContainsFunc(a.parts, func(c string) bool { return commandMatch(r.Scope, c) })
+	case kindSearch:
+		return under(a.target, strings.TrimSuffix(r.Scope, "/**"))
 	case kindWeb:
 		if suffix, ok := strings.CutPrefix(r.Scope, "*"); ok {
 			return strings.HasSuffix(a.target, suffix)
@@ -292,6 +374,16 @@ func (r Rule) matches(a action) bool {
 	case kindMCP, kindUnknown:
 	}
 	return false
+}
+
+// under informa se p é dir ou está dentro dele. "." é o workspace inteiro.
+func under(p, dir string) bool {
+	return dir == "." || p == dir || strings.HasPrefix(p, dir+"/")
+}
+
+// reaches: a busca parte de cima da pasta da regra e passa por ela.
+func (r Rule) reaches(a action) bool {
+	return a.kind == kindSearch && r.Tool == a.tool && r.Scope != "" && under(strings.TrimSuffix(r.Scope, "/**"), a.target)
 }
 
 func commandMatch(scope, command string) bool {
@@ -328,24 +420,29 @@ func (p Policy) decide(tool string, input json.RawMessage, resolve PathResolver)
 	if problem != "" {
 		return Verdict{Decision: Deny, Reason: problem}
 	}
-	var best *Rule
+	var best, crossed *Rule
 	for i := range p.Rules {
 		r := &p.Rules[i]
-		if a.kind == kindCommand && !a.simple && r.Decision == Allow {
+		if r.Decision == Allow && a.noAllow {
 			continue
+		}
+		if r.Decision != Allow && r.reaches(a) {
+			crossed = r
 		}
 		if r.matches(a) && (best == nil || r.Decision.rank() > best.Decision.rank()) {
 			best = r
 		}
 	}
 	switch {
+	case crossed != nil && (best == nil || best.Decision == Allow):
+		return Verdict{Decision: Ask, Reason: "a busca passa por uma pasta restrita por regra", RuleID: crossed.ID}
 	case best != nil:
 		return Verdict{Decision: best.Decision, Reason: "regra do agente", RuleID: best.ID}
 	case a.kind == kindUnknown:
 		return Verdict{Decision: Deny, Reason: "ferramenta desconhecida"}
-	case p.Level == LevelWorkspace && (a.kind == kindRead || a.kind == kindWrite):
+	case p.Level == LevelWorkspace && (a.kind == kindRead || a.kind == kindSearch || a.kind == kindWrite):
 		return Verdict{Decision: Allow, Reason: "arquivo dentro do workspace"}
-	case a.kind == kindCommand && !a.simple:
+	case a.kind == kindCommand && a.noAllow:
 		return Verdict{Decision: Ask, Reason: "comando composto ou com opção especial sempre pergunta"}
 	}
 	return Verdict{Decision: Ask, Reason: "nenhuma regra libera esta ação"}

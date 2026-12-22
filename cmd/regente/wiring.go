@@ -101,10 +101,17 @@ func (b budgetForRuntime) RecordUsage(ctx context.Context, u runtime.UsageRecord
 
 func (b budgetForRuntime) ObserveRateLimit(ownerID string, rl runtime.RateLimit) {
 	five := budget.Window{Used: rl.FiveHour, ResetsAt: rl.FiveHourResetsAt}
+	seven := budget.Window{Used: rl.SevenDay, ResetsAt: rl.SevenDayResetsAt}
 	if rl.Status == "rejected" && !rl.ResetsAt.IsZero() {
-		five = budget.Window{Used: 1, ResetsAt: rl.ResetsAt} // recusado: nada roda até renovar, seja qual for a janela
+		// Recusado: nada roda até renovar. ResetsAt diz qual janela limitou.
+		full := budget.Window{Used: 1, ResetsAt: rl.ResetsAt}
+		if rl.ResetsAt.Equal(rl.SevenDayResetsAt) {
+			seven = full
+		} else {
+			five = full
+		}
 	}
-	b.svc.ObserveWindows(ownerID, five, budget.Window{Used: rl.SevenDay, ResetsAt: rl.SevenDayResetsAt})
+	b.svc.ObserveWindows(ownerID, five, seven)
 }
 
 // runsForConversations implementa conversations.Runs sobre o runtime.
