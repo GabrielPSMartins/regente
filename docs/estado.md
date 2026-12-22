@@ -4,6 +4,18 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 
 **Última atualização:** 2026-12-22 · **Fase atual:** 4 (política e aprovações)
 
+## Para retomar
+
+A Fase 4 está implementada e validada, mas nenhuma branch foi mesclada. Nesta ordem:
+
+1. Instalar e logar o `gh`: `sudo snap install gh`, depois `gh auth login`.
+2. Decidir as ADRs [020](adr/ADR-020-fila-de-aprovacoes.md) e [021](adr/ADR-021-ferramentas-no-executor.md).
+3. Abrir e aceitar os PRs para `development` na ordem da tabela de branches abaixo, com o CI verde em cada um.
+4. Rodar o subagente **qa** na `development`; se aprovar, PR para a `main`.
+5. Começar a Fase 5 (interface web): `web/` com Vite, React, TypeScript e Tailwind, com os tokens do Figma. Primeira tela: login.
+
+Testes com o `claude` real consomem assinatura: pedir autorização de novo antes.
+
 ## Pronto
 
 - Fases 0, 1 e 2 completas.
