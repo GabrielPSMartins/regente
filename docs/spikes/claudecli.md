@@ -203,3 +203,29 @@ claude -p --output-format stream-json --verbose --include-partial-messages
   --model <m> [--effort <e>] [--max-turns <n>] [--resume <sid>]
   < prompt (stdin)
 ```
+
+## 12. Rodada 4 (22/12/2026, CLI 2.1.356): aprovador MCP no modo restrito
+
+Oito chamadas com `--model haiku`, ambiente limpo, prompt por stdin e `--restricted --strict-mcp-config --mcp-config <servidor do spike> --tools <lista> --permission-prompt-tool mcp__regente__permission_prompt`. Scripts em `spikes/permissionprompt/`; golden files em `testdata/stream-json/v2.1.356/`.
+
+| Cenário | Resultado |
+|---|---|
+| A combinação de flags acima | ✅ aceita; o `init` lista só as ferramentas pedidas e o servidor `regente`. O CLI acrescentou `Yield` quando `Bash` estava na lista |
+| Sem regras em `--settings` | ⚠️ só `echo oi > b.txt` chegou ao aprovador. `Read`, `Glob`, `Grep` e `ls` rodaram **sem consultar** |
+| `--settings` com `permissions.ask` para cada ferramenta | ✅ `Read`, `Glob`, `Grep` e os dois `Bash` chegaram ao aprovador |
+| `Read` por link simbólico para fora | ✅ recusado pelo próprio CLI, antes do aprovador |
+| `Glob` `*/f.txt` com link para fora | não encontrou o arquivo atrás do link |
+| `updatedInput` com outro `file_path` | ✅ o CLI gravou no caminho devolvido, não no pedido |
+| Resposta que não é JSON | ✅ nega (`invalid permission result`) e o agente segue |
+| Servidor cai durante o pedido | ✅ nega (`Connection closed`) e o agente segue |
+| Servidor não sobe | ✅ nega; o CLI sai com código 1 e **sem** `result` |
+| Aprovação que demora 100 s | ✅ o CLI espera |
+| Aprovação que demora 310 s | ✅ o CLI espera e executa depois da resposta |
+
+**O que muda no Regente**
+
+1. O executor precisa mandar `permissions.ask` para toda ferramenta liberada. Sem isso, uma regra `deny` de `Read` não teria efeito.
+2. O `Bash` chega com `description` e, às vezes, `dangerouslyDisableSandbox: false`. A política precisa aceitar esse campo quando for `false`.
+3. `Glob` e `Grep` existem no Linux quando citados em `--tools`.
+
+**Não testado:** `cd` seguido de caminho relativo, redirecionamento do WebFetch e Glob sem `/` em subpastas.

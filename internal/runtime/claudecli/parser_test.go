@@ -84,7 +84,9 @@ func TestAllGoldenFiles(t *testing.T) {
 				}
 				fin := p.Finished()
 				if fin == nil {
-					if filepath.Base(path) != "cancel.jsonl" {
+					switch filepath.Base(path) {
+					case "cancel.jsonl", "approver-missing.jsonl": // o CLI sai sem result
+					default:
 						t.Fatal("sem result")
 					}
 					return

@@ -1,6 +1,6 @@
 # ADR-018: Uso em registro próprio e orçamento conferido antes de cada execução
 
-- **Status:** Proposta (implementada na `feat/fase-3-budget`; aguarda aprovação de Gabriel e do amigo)
+- **Status:** Aceita (Gabriel, 2026-12-22; amigo: pendente)
 - **Data:** 2026-12-22
 - **Decisores:** Gabriel, amigo
 

@@ -15,12 +15,10 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 ## Falta na Fase 4
 
 - `approvals`: fila, expiração (expirou = negado), aprovar uma vez ou lembrar a regra.
-- Servidor MCP mínimo com `permission_prompt` e ferramentas ligadas ao executor. Antes, um spike curto com o `claude` real para validar `--restricted`, `--mcp-config` e `--permission-prompt-tool` juntos (consome assinatura: pedir antes).
-- Aprovação da [ADR-019](adr/ADR-019-motor-de-politica.md), hoje como Proposta.
+- Servidor MCP mínimo com `permission_prompt` e ferramentas ligadas ao executor. O spike com o `claude` real validou o caminho ([relatório, §12](spikes/claudecli.md)): o executor precisa mandar `permissions.ask` para cada ferramenta, senão leituras não passam pela política.
 
 ## Falta na Fase 3
 
-- Aprovação da [ADR-018](adr/ADR-018-uso-e-orcamento.md) (uso e orçamento), hoje como Proposta.
 - Teste manual com o `claude` real pelo servidor (consome assinatura: pedir antes).
 
 ## Situação das branches
@@ -30,6 +28,7 @@ Atualizado ao fim de cada etapa. O histórico detalhado está nos commits e as d
 | `feat/fase-3-conversations` (83461dd) | aprovada em testes, segurança e desempenho | a abrir para `development` |
 | `feat/fase-3-budget` (d359201, sai da anterior) | aprovada em testes, segurança e desempenho | depois da anterior |
 | `feat/fase-4-policy` (sai da anterior) | aprovada em 1c964bf; os ajustes finais sugeridos na validação só passaram pelos testes | depois da anterior |
+| `spike/fase-4-permission-prompt` (sai da anterior) | só documentação, golden files e scripts de spike; ainda sem validador | depois da anterior |
 
 Os PRs dependem do `gh` (GitHub CLI) instalado e logado. Depois do último merge: subagente **qa** na `development` e, se aprovar, PR para a `main`.
 
